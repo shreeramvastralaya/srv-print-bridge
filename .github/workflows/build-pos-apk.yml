@@ -1,0 +1,981 @@
+name: Build SRV POS APK
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-pos-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-pos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate SRV POS Android Project
+        run: |
+          mkdir -p app/src/main/java/com/srv/pos
+          mkdir -p app/src/main/assets
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SRVPOS"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.4.0' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.srv.pos'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.srv.pos"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies {}
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="SRV POS"
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/pos/MainActivity.java
+          package com.srv.pos;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.os.Bundle;
+          import android.print.PrintAttributes;
+          import android.print.PrintDocumentAdapter;
+          import android.print.PrintManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  webView = new WebView(this);
+                  WebSettings ws = webView.getSettings();
+                  ws.setJavaScriptEnabled(true);
+                  ws.setDomStorageEnabled(true);
+                  ws.setAllowFileAccess(true);
+                  ws.setAllowFileAccessFromFileURLs(true);
+                  ws.setAllowUniversalAccessFromFileURLs(true);
+                  ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void systemPrint() {
+                          runOnUiThread(() -> {
+                              PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                              PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter("SRV_POS_Bill");
+                              pm.print("SRV_POS_Bill", adapter, new PrintAttributes.Builder().build());
+                          });
+                      }
+                  }, "AndroidPrint");
+                  setContentView(webView);
+                  webView.loadUrl("file:///android_asset/pos.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  webView.evaluateJavascript(
+                      "(function(){ if(typeof handleAndroidBack==='function'){ return handleAndroidBack(); } return false; })()",
+                      val -> {
+                          if (!"true".equals(val)) {
+                              runOnUiThread(MainActivity.super::onBackPressed);
+                          }
+                      }
+                  );
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/assets/pos.html
+          <!DOCTYPE html>
+          <html lang="hi">
+          <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+              <title>SRV POS - DateWise History & Direct Bridge</title>
+              <style>
+                  * { box-sizing: border-box; }
+                  body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
+
+                  .udhar-strip {
+                      background: #f39c12; padding: 10px;
+                      display: flex; align-items: center; gap: 10px;
+                      border-bottom: 2px solid #d35400;
+                  }
+                  .udhar-strip label { font-weight: bold; color: black; font-size: 18px; cursor: pointer; }
+                  #udharInputs { display:none; flex:1; gap:5px; }
+
+                  .input-panel { background: #2c3e50; padding: 10px; color: white; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+                  .row { display: flex; gap: 5px; margin-bottom: 5px; }
+
+                  input, select {
+                      width: 100%; padding: 0 10px; height: 50px; font-size: 22px; font-weight: bold;
+                      border: 2px solid #ccc; border-radius: 4px; background: #fff; text-align: center;
+                  }
+
+                  #rate { border: 4px solid #f1c40f; flex: 2; background: #fff; color: black; }
+                  #rate:focus { background: #fffae6; outline: none; border-color: #e67e22; box-shadow: 0 0 15px #f1c40f; }
+                  #customDisc { border: 3px solid #3498db; flex: 1; color: #c0392b; }
+                  #qty { width: 80px; font-size: 20px; }
+                  #itemName { font-size: 18px; background: #e0e0e0; border: 1px solid #999; color:#333; text-align: left; font-weight: 600; flex: 1;}
+
+                  .disc-btn { flex: 1; padding: 15px; background: #e67e22; color: white; border: 2px solid white; border-radius: 5px; font-weight: bold; font-size: 18px; cursor: pointer; }
+                  .btn-main-add { flex: 2; background: #27ae60; font-size: 20px; text-transform: uppercase; }
+
+                  .bill-panel { background: white; padding: 5px; min-height: 200px; position: relative; margin: 10px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+
+                  #savedOverlay {
+                      display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+                      background: rgba(255, 255, 255, 0.95); z-index: 50;
+                      flex-direction: column; justify-content: center; align-items: center;
+                      color: #27ae60; font-size: 30px; font-weight: 900; border-radius: 8px;
+                  }
+
+                  .screen-table { width: 100%; font-size: 15px; border-collapse: collapse; }
+                  .screen-table th { background: #34495e; color: white; text-align: left; padding: 10px; font-size: 16px; }
+                  .screen-table td { border-bottom: 1px solid #eee; padding: 10px 5px; font-size: 16px; color: #333; vertical-align: middle; }
+
+                  .footer-fixed { position: fixed; bottom: 0; left: 0; width: 100%; height: 60px; display: flex; z-index: 999; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); }
+                  .btn-action { flex: 1; border: none; font-size: 18px; font-weight: bold; color: white; cursor: pointer; }
+                  .btn-record { background-color: #8e44ad; max-width: 110px; font-size: 14px; }
+                  .btn-print-save { background-color: #27ae60; font-size: 22px; font-weight: 900; }
+
+                  .numpad-panel { background: #34495e; padding: 8px; }
+                  .numpad { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 6px; }
+                  .num-btn { padding: 15px 0; background: #ecf0f1; border: none; border-radius: 5px; font-size: 22px; font-weight: bold; color: #2c3e50; box-shadow: 0 2px 0 #bdc3c7; }
+
+                  #historyModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2000; overflow-y: auto; padding: 10px; }
+                  .modal-content { background: #f4f4f4; padding: 15px; border-radius: 10px; min-height: 80vh; max-width: 600px; margin: 0 auto; box-shadow: 0 5px 20px rgba(0,0,0,0.3); }
+                  .search-box { width: 100%; padding: 12px; margin-bottom: 15px; border: 2px solid #3498db; border-radius: 5px; font-size: 18px; text-align: center; }
+
+                  .day-group { background: white; margin-bottom: 20px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border: 1px solid #ddd; }
+                  .day-header { background: #2c3e50; color: white; padding: 10px; font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+                  .day-total-strip { background: #f1c40f; color: #d35400; padding: 8px; text-align: right; font-weight: 900; font-size: 18px; border-top: 1px solid #ddd; }
+                  .btn-print-report { background: #3498db; color: white; border: none; padding: 5px 10px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 12px; }
+
+                  .history-table { width: 100%; border-collapse: collapse; }
+                  .history-table td { border-bottom: 1px solid #eee; padding: 10px; text-align: left; font-size: 14px; }
+                  .rec-btn-group button { border: none; padding: 5px 8px; border-radius: 4px; margin-right: 3px; cursor: pointer; font-weight: bold; color:white; font-size:12px; }
+                  .btn-view { background: #3498db; } .btn-reprint { background: #e67e22; } .btn-del-rec { background: #c0392b; }
+
+                  #historyDetailView { display: none; background: #fff; padding: 15px; margin-bottom: 15px; border: 2px solid #27ae60; border-radius: 8px; position:sticky; top:0; z-index:2001; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+
+                  /* IN-APP PRINT PREVIEW MODAL */
+                  #previewModal {
+                      display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+                      background: rgba(0,0,0,0.88); z-index: 3000; flex-direction: column;
+                      align-items: center; justify-content: center; padding: 12px;
+                  }
+                  .preview-box {
+                      background: #f8f9fa; width: 100%; max-width: 420px; max-height: 94vh;
+                      border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
+                      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+                  }
+                  .preview-header {
+                      background: #2c3e50; color: white; padding: 12px 15px;
+                      display: flex; justify-content: space-between; align-items: center;
+                  }
+                  .preview-header h3 { margin: 0; font-size: 18px; }
+                  .width-sel {
+                      width: auto; height: 34px; font-size: 14px; padding: 0 8px;
+                      border: none; border-radius: 4px; background: #f1c40f; color: #000;
+                  }
+                  .preview-body {
+                      flex: 1; overflow-y: auto; padding: 15px; background: #dfe6e9;
+                      display: flex; justify-content: center; align-items: flex-start;
+                  }
+                  #previewImg {
+                      max-width: 100%; background: white; border: 1px solid #999;
+                      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+                  }
+                  #bridgeStatus {
+                      padding: 8px 12px; text-align: center; font-weight: bold;
+                      font-size: 14px; display: none;
+                  }
+                  .preview-footer {
+                      padding: 12px; background: white; border-top: 1px solid #ddd;
+                      display: flex; flex-direction: column; gap: 8px;
+                  }
+                  .btn-confirm-print {
+                      width: 100%; padding: 16px; background: #27ae60; color: white;
+                      border: none; border-radius: 8px; font-size: 20px; font-weight: 900; cursor: pointer;
+                  }
+                  .preview-sub-btns { display: flex; gap: 8px; }
+                  .btn-cancel-preview {
+                      flex: 1; padding: 12px; background: #c0392b; color: white;
+                      border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer;
+                  }
+                  .btn-sys-print {
+                      flex: 1; padding: 12px; background: #34495e; color: white;
+                      border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer;
+                  }
+
+                  #printBillArea { display: none; }
+                  @media print {
+                      .input-panel, .numpad-panel, .footer-fixed, .screen-table, #screenTotalDiv, #historyModal, #savedOverlay, .udhar-strip, #previewModal { display: none !important; }
+                      body { background: white; margin: 0; padding: 0; font-family: monospace; }
+                      .bill-panel { width: 100%; padding: 0; margin: 0; box-shadow: none; }
+                      #printBillArea { display: block !important; width: 100%; padding: 0 2px; }
+                      .print-header { text-align: center; border-bottom: 3px dashed #000; padding-bottom: 5px; margin-bottom: 10px; }
+                      .print-header h1 { font-size: 32px; font-weight: 900; margin: 0; text-transform: uppercase; line-height: 1.1; }
+                      .print-header p { font-size: 18px; font-weight: bold; margin: 5px 0; }
+                      .bill-meta { text-align: center; font-size: 18px; font-weight: 900; border-bottom: 3px dashed #000; margin-bottom: 10px; padding-bottom: 5px; }
+                      .item-block { border-bottom: 2px dotted #000; margin-bottom: 8px; padding-bottom: 5px; text-align: center; }
+                      .p-name { display: block; font-size: 26px; font-weight: 900; text-transform: uppercase; margin-bottom: 2px; }
+                      .p-calc { display: block; font-size: 24px; font-weight: bold; color: #000; }
+                      .total-section { margin-top: 15px; border-top: 4px solid #000; padding-top: 10px; text-align: center; }
+                      .row-calc { display: block; font-size: 24px; font-weight: 900; margin-bottom: 5px; }
+                      .row-net { border-top: 4px dashed black; border-bottom: 4px dashed black; padding: 10px 0; margin-top: 10px; text-align: center; }
+                      .lbl-net { font-size: 32px; font-weight: 900; text-transform: uppercase; display: block; letter-spacing: 2px; }
+                      .val-net { font-size: 75px; font-weight: 900; display: block; line-height: 1; margin-top: 5px; }
+                      .footer-note { font-size: 16px; font-weight: bold; text-align: center; margin-top: 20px; display: block !important; }
+                      .report-line { font-size: 18px; font-weight: bold; border-bottom: 1px dotted #999; padding: 5px 0; text-align: center; }
+                  }
+              </style>
+          </head>
+          <body>
+
+              <datalist id="khataCustomers"></datalist>
+              <datalist id="khataStock"></datalist>
+
+              <div class="udhar-strip">
+                  <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:25px; height:25px;">
+                  <label for="chkUdhar">UDHAR (Khata Link)</label>
+                  <div id="udharInputs">
+                      <input list="khataCustomers" id="custName" placeholder="Customer Name" style="height:40px; font-size:16px;">
+                      <input type="number" id="custMob" placeholder="Mobile" style="height:40px; width:120px; font-size:16px;">
+                  </div>
+              </div>
+
+              <div class="input-panel">
+                  <div class="row">
+                      <input type="text" inputmode="none" id="rate" placeholder="MAGIC BOX" autofocus autocomplete="off">
+                      <input type="text" inputmode="none" id="customDisc" placeholder="Disc%">
+                      <input type="text" inputmode="none" id="qty" placeholder="1">
+                  </div>
+                  <div class="row">
+                      <input list="khataStock" id="itemName" placeholder="Item Name (Default: CLOTH)">
+                  </div>
+                  <div class="row">
+                      <button class="disc-btn btn-main-add" onclick="checkAndProcess()">ADD / ENTER</button>
+                      <button class="disc-btn" onclick="directAdd(10)">10%</button>
+                      <button class="disc-btn" onclick="directAdd(20)">20%</button>
+                      <button class="disc-btn" onclick="directAdd(25)">25%</button>
+                  </div>
+              </div>
+
+              <div class="numpad-panel">
+                  <div class="numpad">
+                      <button class="num-btn" onclick="typeNum('7')">7</button>
+                      <button class="num-btn" onclick="typeNum('8')">8</button>
+                      <button class="num-btn" onclick="typeNum('9')">9</button>
+                      <button class="num-btn" style="background:#c0392b; color:white;" onclick="backspace()">⌫</button>
+
+                      <button class="num-btn" onclick="typeNum('4')">4</button>
+                      <button class="num-btn" onclick="typeNum('5')">5</button>
+                      <button class="num-btn" onclick="typeNum('6')">6</button>
+                      <button class="num-btn" style="background:#e74c3c; color:white;" onclick="clearInputs()">C</button>
+
+                      <button class="num-btn" onclick="typeNum('1')">1</button>
+                      <button class="num-btn" onclick="typeNum('2')">2</button>
+                      <button class="num-btn" onclick="typeNum('3')">3</button>
+                      <button class="num-btn" style="background:#27ae60; color:white; font-size:30px; grid-row:span 2;" onclick="checkAndProcess()">⏎</button>
+
+                      <button class="num-btn" onclick="typeNum('.')">.</button>
+                      <button class="num-btn" onclick="typeNum('0')">0</button>
+                      <button class="num-btn" onclick="typeNum('00')">00</button>
+                  </div>
+              </div>
+
+              <div class="bill-panel">
+                  <div id="savedOverlay"><div style="font-size:60px;">✅</div><div>BILL SAVED</div></div>
+                  <table class="screen-table">
+                      <thead><tr><th width="40%">Item</th><th width="15%">Qty</th><th width="20%">Rate</th><th width="25%">Total</th><th width="10%">X</th></tr></thead>
+                      <tbody id="billBody"></tbody>
+                  </table>
+                  <div id="screenTotalDiv" style="margin-top:10px; border-top:1px solid #ccc; padding-top:5px;">
+                      <div style="display:flex; justify-content:space-between; font-size:24px; font-weight:bold; color:black;"><span>NET:</span> <span id="scrNet">₹0</span></div>
+                  </div>
+              </div>
+
+              <div class="footer-fixed">
+                  <button class="btn-action btn-record" onclick="toggleHistory()">📜 RECORDS</button>
+                  <button class="btn-action btn-print-save" id="btnPrint" onclick="openBillPreview()">👁️ PREVIEW & PRINT</button>
+              </div>
+
+              <div id="historyModal">
+                  <div class="modal-content">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+                          <h2 style="margin:0;">📊 Date-wise Records</h2>
+                          <button onclick="toggleHistory()" style="background:#c0392b; color:white; padding:8px 15px; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
+                      </div>
+                      <input type="number" id="searchBill" class="search-box" placeholder="🔍 Search Bill No..." onkeyup="renderHistoryList()">
+                      <button onclick="clearAllHistory()" style="width:100%; padding:10px; background:#333; color:white; margin-bottom:10px;">Clear All History</button>
+
+                      <div id="historyDetailView">
+                          <div id="detailContent"></div>
+                          <button onclick="document.getElementById('historyDetailView').style.display='none'" style="margin-top:10px; background:#c0392b; color:white; width:100%; padding:10px;">CLOSE DETAIL</button>
+                      </div>
+
+                      <div id="historyContent"></div>
+                  </div>
+              </div>
+
+              <!-- IN-APP PRINT PREVIEW MODAL -->
+              <div id="previewModal">
+                  <div class="preview-box">
+                      <div class="preview-header">
+                          <h3 id="previewTitle">🧾 बिल प्रीव्यू</h3>
+                          <select id="paperWidthSel" class="width-sel" onchange="changePaperWidth()">
+                              <option value="384">58mm (384px)</option>
+                              <option value="576">80mm (576px)</option>
+                          </select>
+                      </div>
+                      <div class="preview-body">
+                          <img id="previewImg" alt="Receipt Preview">
+                      </div>
+                      <div id="bridgeStatus"></div>
+                      <div class="preview-footer">
+                          <button class="btn-confirm-print" id="btnConfirmPrint" onclick="executeBridgePrint()">🖨️ PRINT & SAVE</button>
+                          <div class="preview-sub-btns">
+                              <button class="btn-cancel-preview" onclick="closePreview()">✏️ CANCEL / EDIT</button>
+                              <button class="btn-sys-print" onclick="fallbackSystemPrint()">📱 सिस्टम प्रिंट</button>
+                          </div>
+                      </div>
+                  </div>
+              </div>
+
+              <div id="printBillArea"></div>
+
+              <script>
+                  let billData = [];
+                  let activeField = 'rate';
+                  let typingTimer;
+                  let khataDB = { entries: [], stock: [], contacts: {} };
+                  let pendingJob = null;
+                  let currentPreviewUrl = '';
+
+                  if(!localStorage.getItem('billCounter')) { localStorage.setItem('billCounter', '1000'); }
+                  if(!localStorage.getItem('srvPaperWidth')) { localStorage.setItem('srvPaperWidth', '384'); }
+
+                  window.onload = function() {
+                      document.getElementById('paperWidthSel').value = localStorage.getItem('srvPaperWidth') || '384';
+                      setTimeout(() => document.getElementById('rate').focus(), 100);
+                      loadKhataData();
+                  };
+
+                  function handleAndroidBack() {
+                      if (document.getElementById('previewModal').style.display === 'flex') {
+                          closePreview(); return true;
+                      }
+                      if (document.getElementById('historyModal').style.display === 'block') {
+                          toggleHistory(); return true;
+                      }
+                      return false;
+                  }
+
+                  function loadKhataData() {
+                      let s = localStorage.getItem('srbThermalKhata');
+                      if(s) {
+                          khataDB = JSON.parse(s);
+                          if(!khataDB.entries) khataDB.entries = [];
+                          if(!khataDB.stock) khataDB.stock = [];
+                          if(!khataDB.contacts) khataDB.contacts = {};
+                      }
+                      let cList = document.getElementById('khataCustomers'); cList.innerHTML = '';
+                      [...new Set(khataDB.entries.map(e => e.name))].sort().forEach(n => {
+                          let opt = document.createElement('option'); opt.value = n; cList.appendChild(opt);
+                      });
+                      let sList = document.getElementById('khataStock'); sList.innerHTML = '';
+                      khataDB.stock.forEach(i => {
+                          let opt = document.createElement('option'); opt.value = i.name; sList.appendChild(opt);
+                      });
+                  }
+
+                  document.getElementById('rate').addEventListener('focus', () => activeField = 'rate');
+                  document.getElementById('qty').addEventListener('focus', () => activeField = 'qty');
+                  document.getElementById('customDisc').addEventListener('focus', () => activeField = 'customDisc');
+
+                  document.getElementById('rate').addEventListener('input', function() {
+                      clearTimeout(typingTimer);
+                      let val = this.value.trim();
+                      if(val.length > 3) { typingTimer = setTimeout(() => checkAndProcess(), 300); }
+                  });
+                  document.getElementById('rate').addEventListener('keydown', function(e) {
+                      if(e.key === 'Enter') { e.preventDefault(); clearTimeout(typingTimer); checkAndProcess(); }
+                  });
+
+                  function checkAndProcess() {
+                      let val = document.getElementById('rate').value.trim();
+                      if(!val) return;
+                      if(document.getElementById('savedOverlay').style.display === 'flex') { clearBillData(); resetPrintButton(); }
+
+                      if(val.includes('-')) {
+                          let parts = val.split('-');
+                          if(parts.length >= 2) {
+                              let name = parts[0];
+                              let rate = parseFloat(parts[1]);
+                              let disc = parseFloat(parts[2]) || 0;
+                              addItemToBill(name, rate, 1, disc);
+                          }
+                      } else {
+                          let foundItem = khataDB.stock.find(i => i.code === val || i.name.toUpperCase() === val.toUpperCase());
+                          if(foundItem) {
+                              addItemToBill(foundItem.name, foundItem.mrp, 1, 0);
+                          } else {
+                              let rate = parseFloat(val);
+                              let qty = parseFloat(document.getElementById('qty').value) || 1;
+                              let disc = parseFloat(document.getElementById('customDisc').value) || 0;
+                              let nameInput = document.getElementById('itemName').value.trim();
+                              let name = nameInput === "" ? "CLOTH" : nameInput;
+                              if(!isNaN(rate)) { addItemToBill(name, rate, qty, disc); }
+                          }
+                      }
+                  }
+
+                  function addItemToBill(name, rate, qty, discPercent) {
+                      let discAmt = Math.round((rate * discPercent) / 100);
+                      let finalRate = rate - discAmt;
+                      let total = finalRate * qty;
+                      billData.push({ id: Date.now(), name: name, rate: rate, qty: qty, disc: discAmt, total: total });
+                      renderBill();
+                      resetInputs();
+                  }
+
+                  function resetInputs() {
+                      document.getElementById('rate').value = '';
+                      document.getElementById('itemName').value = '';
+                      document.getElementById('customDisc').value = '';
+                      document.getElementById('qty').value = '';
+                      setTimeout(() => { document.getElementById('rate').focus(); }, 50);
+                      activeField = 'rate';
+                  }
+
+                  function clearBillData() { billData.length = 0; renderBill(); resetInputs(); }
+
+                  function renderBill() {
+                      const tbody = document.getElementById('billBody');
+                      tbody.innerHTML = '';
+                      let netTotal = 0;
+                      billData.forEach((item) => {
+                          netTotal += item.total;
+                          tbody.innerHTML += `<tr>
+                              <td>${item.name}<br><small>@${item.rate} - ${item.disc}</small></td>
+                              <td>${item.qty}</td>
+                              <td>${item.rate}</td>
+                              <td>${item.total}</td>
+                              <td onclick="deleteItem(${item.id})" style="color:red;font-weight:bold;cursor:pointer;">❌</td>
+                          </tr>`;
+                      });
+                      document.getElementById('scrNet').innerText = "₹" + netTotal;
+                  }
+
+                  function deleteItem(id) {
+                      const index = billData.findIndex(x => x.id === id);
+                      if(index > -1) { billData.splice(index, 1); renderBill(); }
+                      resetInputs();
+                  }
+
+                  function directAdd(percent) {
+                      document.getElementById('customDisc').value = percent;
+                      checkAndProcess();
+                  }
+
+                  function toggleUdhar() {
+                      let u = document.getElementById('chkUdhar').checked;
+                      document.getElementById('udharInputs').style.display = u ? 'flex' : 'none';
+                      if(u) document.getElementById('custName').focus(); else document.getElementById('rate').focus();
+                  }
+
+                  function resetPrintButton() {
+                      const btn = document.getElementById('btnPrint');
+                      btn.disabled = false;
+                      btn.innerText = "👁️ PREVIEW & PRINT";
+                      document.getElementById('savedOverlay').style.display = 'none';
+                      resetInputs();
+                  }
+
+                  // --- CANVAS RENDERER (HINDI + ENGLISH + NUMBERS CRISP MONOCHROME) ---
+                  function wrapTextLines(ctx, text, maxWidth) {
+                      let words = String(text).split(' ');
+                      let lines = [];
+                      let curr = '';
+                      for (let w of words) {
+                          let test = curr ? (curr + ' ' + w) : w;
+                          if (ctx.measureText(test).width > maxWidth && curr) {
+                              lines.push(curr);
+                              curr = w;
+                          } else {
+                              curr = test;
+                          }
+                      }
+                      if (curr) lines.push(curr);
+                      return lines.length ? lines : [''];
+                  }
+
+                  function renderJobToCanvas(job, widthPx) {
+                      const scale = widthPx / 384;
+                      const pad = Math.round(10 * scale);
+                      const maxW = widthPx - pad * 2;
+                      const fontFam = "'Noto Sans Devanagari', 'Roboto', 'Segoe UI', Arial, sans-serif";
+
+                      const tempC = document.createElement('canvas');
+                      tempC.width = widthPx;
+                      const tctx = tempC.getContext('2d');
+
+                      let ops = [];
+                      let y = Math.round(18 * scale);
+
+                      const addText = (txt, size, bold, gapAfter) => {
+                          let px = Math.round(size * scale);
+                          tctx.font = (bold ? '900 ' : '700 ') + px + 'px ' + fontFam;
+                          let lines = wrapTextLines(tctx, txt, maxW);
+                          for (let l of lines) {
+                              y += px;
+                              ops.push({ type: 'text', text: l, y: y, font: tctx.font });
+                              y += Math.round(4 * scale);
+                          }
+                          y += Math.round((gapAfter || 0) * scale);
+                      };
+                      const addLine = (dashed, thick) => {
+                          y += Math.round(8 * scale);
+                          ops.push({ type: 'line', y: y, dashed: dashed, thick: Math.round((thick || 2) * scale) });
+                          y += Math.round(10 * scale);
+                      };
+
+                      addText('Shri Ram Vastralaya', 30, true, 2);
+                      if (job.mode === 'report') {
+                          addText('Daily Sales Report', 20, true, 2);
+                          addText('Date: ' + job.date, 20, true, 4);
+                          addLine(true, 3);
+                          job.records.forEach(r => {
+                              addText(`${r.time} - #${r.billNo} = ₹${r.amt}`, 19, true, 4);
+                              addLine(true, 1);
+                          });
+                          addLine(true, 3);
+                          addText('TOTAL: ₹' + Math.round(job.totalSale), 34, true, 6);
+                          addText('Total Bills: ' + job.records.length, 18, true, 12);
+                      } else {
+                          addText('Bus Stand, Kurai (M.P.)', 19, true, 4);
+                          addLine(true, 3);
+                          addText('Bill No: ' + job.billNo, 20, true, 2);
+                          addText(job.dateTime, 17, true, 2);
+                          addText('Bill To: ' + job.cName, 20, true, 4);
+                          if (job.isDuplicate) addText('(DUPLICATE)', 20, true, 2);
+                          addLine(true, 3);
+
+                          let gross = 0, disc = 0;
+                          job.items.forEach(item => {
+                              gross += (item.rate * item.qty);
+                              disc += (item.disc * item.qty);
+                              addText(item.name, 25, true, 2);
+                              let math = `${item.qty} x ${item.rate} = ${item.total}`;
+                              if (item.disc > 0) math += ` (Disc: ${item.disc})`;
+                              addText(math, 21, false, 4);
+                              addLine(true, 1);
+                          });
+
+                          addLine(false, 4);
+                          addText('Total: ₹' + Math.round(gross), 23, true, 2);
+                          addText('Discount: - ₹' + Math.round(disc), 23, true, 6);
+                          addLine(true, 4);
+                          addText('PAYABLE', 28, true, 4);
+                          addText('₹' + Math.round(job.net), 60, true, 6);
+                          addLine(true, 4);
+                          addText(job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***', 18, true, 16);
+                      }
+
+                      const canvas = document.createElement('canvas');
+                      canvas.width = widthPx;
+                      canvas.height = y + Math.round(20 * scale);
+                      const ctx = canvas.getContext('2d');
+                      ctx.fillStyle = '#FFFFFF';
+                      ctx.fillRect(0, 0, canvas.width, canvas.height);
+                      ctx.fillStyle = '#000000';
+                      ctx.strokeStyle = '#000000';
+                      ctx.textAlign = 'center';
+
+                      for (let op of ops) {
+                          if (op.type === 'text') {
+                              ctx.font = op.font;
+                              ctx.fillText(op.text, widthPx / 2, op.y);
+                          } else if (op.type === 'line') {
+                              ctx.beginPath();
+                              ctx.lineWidth = op.thick;
+                              ctx.setLineDash(op.dashed ? [6, 4] : []);
+                              ctx.moveTo(pad, op.y);
+                              ctx.lineTo(widthPx - pad, op.y);
+                              ctx.stroke();
+                              ctx.setLineDash([]);
+                          }
+                      }
+                      return canvas.toDataURL('image/png');
+                  }
+
+                  function buildFallbackHtml(job) {
+                      if (job.mode === 'report') {
+                          let rows = job.records.map(r => `<div class="report-line">${r.time} - #${r.billNo} = ₹${r.amt}</div>`).join('');
+                          return `<div class="print-header"><h1>Shri Ram Vastralaya</h1><p>Daily Sales Report</p><p>Date: ${job.date}</p></div>
+                              <div style="border-bottom: 2px dashed #000; margin-bottom:5px;"></div>${rows}
+                              <div style="border-bottom: 2px dashed #000; margin:5px 0;"></div>
+                              <div style="text-align:center; font-size:35px; font-weight:900;">TOTAL: ₹${Math.round(job.totalSale)}</div>
+                              <div style="text-align:center; margin-top:10px; font-size:14px;">Total Bills: ${job.records.length}</div>`;
+                      }
+                      let gross = 0, disc = 0;
+                      let itemsHtml = '';
+                      job.items.forEach(item => {
+                          gross += (item.rate * item.qty);
+                          disc += (item.disc * item.qty);
+                          let math = `${item.qty} x ${item.rate} = ${item.total}`;
+                          if (item.disc > 0) math += ` (Disc: ${item.disc})`;
+                          itemsHtml += `<div class="item-block"><span class="p-name">${item.name}</span><span class="p-calc">${math}</span></div>`;
+                      });
+                      return `<div class="print-header"><h1>Shri Ram Vastralaya</h1><p>Bus Stand, Kurai (M.P.)</p></div>
+                          <div class="bill-meta"><div>Bill No: ${job.billNo}</div><div>${job.dateTime}</div><div>Bill To: <b>${job.cName}</b></div></div>
+                          ${job.isDuplicate ? '<div style="text-align:center;font-weight:bold;">(DUPLICATE)</div>' : ''}
+                          <div style="width:100%;">${itemsHtml}</div>
+                          <div class="total-section">
+                              <div class="row-calc">Total: ${Math.round(gross)}</div>
+                              <div class="row-calc">Discount: - ${Math.round(disc)}</div>
+                              <div class="row-net"><span class="lbl-net">PAYABLE</span><span class="val-net">₹${Math.round(job.net)}</span></div>
+                          </div>
+                          <div class="footer-note">${job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***'}</div>`;
+                  }
+
+                  function openPreviewModal(job) {
+                      pendingJob = job;
+                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 384;
+                      currentPreviewUrl = renderJobToCanvas(job, widthPx);
+                      document.getElementById('previewImg').src = currentPreviewUrl;
+                      document.getElementById('printBillArea').innerHTML = buildFallbackHtml(job);
+
+                      document.getElementById('previewTitle').innerText =
+                          job.mode === 'new' ? '🧾 बिल प्रीव्यू (सेव से पहले)' :
+                          job.mode === 'reprint' ? '🧾 डुप्लीकेट बिल प्रीव्यू' : '📊 डेली रिपोर्ट प्रीव्यू';
+
+                      const btn = document.getElementById('btnConfirmPrint');
+                      btn.disabled = false;
+                      btn.innerText = job.mode === 'new' ? '🖨️ PRINT & SAVE' : '🖨️ PRINT NOW';
+
+                      const st = document.getElementById('bridgeStatus');
+                      st.style.display = 'none';
+                      document.getElementById('previewModal').style.display = 'flex';
+                  }
+
+                  function changePaperWidth() {
+                      const w = document.getElementById('paperWidthSel').value;
+                      localStorage.setItem('srvPaperWidth', w);
+                      if (pendingJob) {
+                          currentPreviewUrl = renderJobToCanvas(pendingJob, parseInt(w));
+                          document.getElementById('previewImg').src = currentPreviewUrl;
+                      }
+                  }
+
+                  function closePreview() {
+                      document.getElementById('previewModal').style.display = 'none';
+                      if (pendingJob && pendingJob.mode === 'new' && pendingJob.alreadySaved) {
+                          clearBillData();
+                          resetPrintButton();
+                      }
+                      pendingJob = null;
+                  }
+
+                  function openBillPreview() {
+                      if(billData.length === 0) return alert('Bill Empty');
+                      let u = document.getElementById('chkUdhar').checked;
+                      let cName = u ? document.getElementById('custName').value.trim() : "CASH";
+                      let cMob = document.getElementById('custMob').value.trim();
+                      let net = parseFloat(document.getElementById('scrNet').innerText.replace('₹',''));
+                      if(u && !cName) return alert('Enter Customer Name');
+
+                      let billNo = parseInt(localStorage.getItem('billCounter'));
+                      openPreviewModal({
+                          mode: 'new',
+                          billNo: billNo,
+                          dateTime: new Date().toLocaleString(),
+                          cName: cName,
+                          cMob: cMob,
+                          net: net,
+                          items: JSON.parse(JSON.stringify(billData)),
+                          isDuplicate: false,
+                          alreadySaved: false
+                      });
+                  }
+
+                  function saveNewBillOnce(job) {
+                      if (job.mode !== 'new' || job.alreadySaved) return;
+                      let s = localStorage.getItem('srbThermalKhata');
+                      if(s) {
+                          khataDB = JSON.parse(s);
+                          if(!khataDB.entries) khataDB.entries = [];
+                          if(!khataDB.stock) khataDB.stock = [];
+                          if(!khataDB.contacts) khataDB.contacts = {};
+                      }
+                      if(job.cMob) khataDB.contacts[job.cName] = job.cMob;
+                      khataDB.entries.push({
+                          id: Date.now(), date: new Date().toISOString().split('T')[0],
+                          type: 'JAVAK', name: job.cName, amount: job.net, desc: "POS Bill"
+                      });
+                      localStorage.setItem('srbThermalKhata', JSON.stringify(khataDB));
+
+                      localStorage.setItem('billCounter', (job.billNo + 1).toString());
+                      let hist = JSON.parse(localStorage.getItem('posHistory')) || [];
+                      hist.push({
+                          id: Date.now(), billNo: job.billNo,
+                          date: new Date().toLocaleDateString('en-GB'),
+                          time: new Date().toLocaleTimeString(),
+                          name: job.cName, amt: job.net, items: job.items
+                      });
+                      localStorage.setItem('posHistory', JSON.stringify(hist));
+                      job.alreadySaved = true;
+                  }
+
+                  async function executeBridgePrint() {
+                      if (!pendingJob) return;
+                      const btn = document.getElementById('btnConfirmPrint');
+                      const st = document.getElementById('bridgeStatus');
+
+                      saveNewBillOnce(pendingJob);
+
+                      btn.disabled = true;
+                      btn.innerText = '⏳ प्रिंट भेजा जा रहा है...';
+                      st.style.display = 'block';
+                      st.style.background = '#fff3cd';
+                      st.style.color = '#856404';
+                      st.innerText = 'SRV Print Bridge से जुड़ रहा है...';
+
+                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 384;
+                      try {
+                          const resp = await fetch('http://127.0.0.1:8765/print/receipt', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ image: currentPreviewUrl, widthPx: widthPx, threshold: 165 })
+                          });
+                          const data = await resp.json();
+                          if (resp.ok && data.result === 'OK') {
+                              st.style.background = '#d4edda';
+                              st.style.color = '#155724';
+                              st.innerText = '✅ प्रिंट सफल!';
+                              setTimeout(() => {
+                                  const wasNew = pendingJob && pendingJob.mode === 'new';
+                                  document.getElementById('previewModal').style.display = 'none';
+                                  pendingJob = null;
+                                  if (wasNew) {
+                                      document.getElementById('savedOverlay').style.display = 'flex';
+                                      setTimeout(() => { clearBillData(); resetPrintButton(); }, 1000);
+                                  }
+                              }, 500);
+                          } else {
+                              throw new Error(data.result || 'Printer error');
+                          }
+                      } catch (err) {
+                          st.style.background = '#f8d7da';
+                          st.style.color = '#721c24';
+                          st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। SRV Print Bridge खोलें और Retry दबाएं।';
+                          btn.disabled = false;
+                          btn.innerText = '🔄 RETRY PRINT';
+                      }
+                  }
+
+                  function fallbackSystemPrint() {
+                      if (pendingJob && pendingJob.mode === 'new') saveNewBillOnce(pendingJob);
+                      document.getElementById('previewModal').style.display = 'none';
+                      if (window.AndroidPrint && typeof window.AndroidPrint.systemPrint === 'function') {
+                          window.AndroidPrint.systemPrint();
+                      } else {
+                          window.print();
+                      }
+                      if (pendingJob && pendingJob.mode === 'new') {
+                          setTimeout(() => { clearBillData(); resetPrintButton(); pendingJob = null; }, 1000);
+                      }
+                  }
+
+                  function toggleHistory() {
+                      let m = document.getElementById('historyModal');
+                      m.style.display = m.style.display === 'block' ? 'none' : 'block';
+                      if(m.style.display === 'block') renderHistoryList();
+                  }
+
+                  function renderHistoryList() {
+                      const hist = JSON.parse(localStorage.getItem('posHistory')) || [];
+                      const container = document.getElementById('historyContent');
+                      const searchVal = document.getElementById('searchBill').value.trim();
+
+                      if (hist.length === 0) { container.innerHTML = '<div style="text-align:center; padding:20px;">No records found</div>'; return; }
+
+                      let filteredHist = hist;
+                      if(searchVal !== "") { filteredHist = hist.filter(rec => rec.billNo && rec.billNo.toString().includes(searchVal)); }
+
+                      const grouped = {};
+                      filteredHist.forEach(rec => {
+                          let d = rec.date || "Unknown";
+                          if (!grouped[d]) grouped[d] = [];
+                          grouped[d].push(rec);
+                      });
+
+                      let html = '';
+                      Object.keys(grouped).reverse().forEach(date => {
+                          let dayTotal = 0;
+                          grouped[date].forEach(r => { dayTotal += parseFloat(r.amt); });
+
+                          html += `<div class="day-group">
+                                      <div class="day-header"><span>📅 ${date}</span><button class="btn-print-report" onclick="printDayReport('${date}')">🖨️ REPORT</button></div>
+                                      <table class="history-table"><tr><th>Bill</th><th>Time</th><th>Amt</th><th>Action</th></tr>`;
+
+                          grouped[date].slice().reverse().forEach(h => {
+                              let bNo = h.billNo ? h.billNo : '-';
+                              html += `<tr>
+                                      <td><b>#${bNo}</b><br><small>${h.name}</small></td>
+                                      <td>${h.time || ''}</td>
+                                      <td style="font-weight:bold;">₹${h.amt}</td>
+                                      <td class="rec-btn-group">
+                                          <button class="btn-view" onclick='viewRecord(${h.id})'>👁️</button>
+                                          <button class="btn-reprint" onclick='reprintRecord(${h.id})'>🖨️</button>
+                                          <button class="btn-del-rec" onclick="deleteRecord(${h.id})">🗑️</button>
+                                      </td></tr>`;
+                          });
+                          html += `</table><div class="day-total-strip">Day Total: ₹${dayTotal}</div></div>`;
+                      });
+                      container.innerHTML = html;
+                  }
+
+                  function printDayReport(date) {
+                      const hist = JSON.parse(localStorage.getItem('posHistory')) || [];
+                      const records = hist.filter(r => r.date === date);
+                      if(records.length === 0) return;
+                      let totalSale = 0;
+                      records.forEach(r => { totalSale += parseFloat(r.amt); });
+                      openPreviewModal({ mode: 'report', date: date, records: records, totalSale: totalSale });
+                  }
+
+                  function viewRecord(id) {
+                      let r = JSON.parse(localStorage.getItem('posHistory')).find(x=>x.id===id);
+                      if(!r) return;
+                      let html = '<table class="screen-table" style="background:white;"><tr><th>Item</th><th>Detail</th><th>Total</th></tr>';
+                      r.items.forEach(i => {
+                          html += `<tr><td>${i.name}</td><td>${i.qty} x ${i.rate}</td><td>${i.total}</td></tr>`;
+                      });
+                      html += `</table><h3 style="text-align:right">Total: ₹${r.amt}</h3>`;
+                      document.getElementById('detailContent').innerHTML = html;
+                      document.getElementById('historyDetailView').style.display='block';
+                  }
+
+                  function reprintRecord(id) {
+                      let r = JSON.parse(localStorage.getItem('posHistory')).find(x=>x.id===id);
+                      if(!r) return;
+                      openPreviewModal({
+                          mode: 'reprint',
+                          billNo: r.billNo,
+                          dateTime: r.date + ' ' + (r.time || ''),
+                          cName: r.name,
+                          net: r.amt,
+                          items: r.items,
+                          isDuplicate: true
+                      });
+                  }
+
+                  function deleteRecord(id) {
+                      if(confirm("Delete this record?")) {
+                          let hist = JSON.parse(localStorage.getItem('posHistory')) || [];
+                          hist = hist.filter(r => r.id !== id);
+                          localStorage.setItem('posHistory', JSON.stringify(hist));
+                          renderHistoryList();
+                      }
+                  }
+                  function clearAllHistory() { if(confirm("Delete ALL?")) { localStorage.setItem('posHistory', '[]'); renderHistoryList(); } }
+
+                  function typeNum(n) { document.getElementById(activeField).value += n; }
+                  function backspace() { let el = document.getElementById(activeField); el.value = el.value.slice(0, -1); }
+                  function clearInputs() {
+                      document.getElementById('rate').value = '';
+                      document.getElementById('qty').value = '';
+                      document.getElementById('customDisc').value = '';
+                      document.getElementById('itemName').value = '';
+                      document.getElementById('rate').focus();
+                  }
+              </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Build SRV POS APK
+        run: gradle assembleDebug
+
+      - name: Upload SRV-POS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SRV-POS-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
