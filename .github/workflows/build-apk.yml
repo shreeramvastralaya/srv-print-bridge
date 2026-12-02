@@ -1,0 +1,547 @@
+name: Build SRV Print Bridge APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate SRV Print Bridge Project
+        run: |
+          mkdir -p app/src/main/java/com/srv/printbridge
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SRVPrintBridge"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.4.0' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.srv.printbridge'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.srv.printbridge"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies {}
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+              <application
+                  android:label="SRV Print Bridge"
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.Material.Light">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".PrintBridgeService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/printbridge/UsbPrinterHelper.java
+          package com.srv.printbridge;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.hardware.usb.UsbConstants;
+          import android.hardware.usb.UsbDevice;
+          import android.hardware.usb.UsbDeviceConnection;
+          import android.hardware.usb.UsbEndpoint;
+          import android.hardware.usb.UsbInterface;
+          import android.hardware.usb.UsbManager;
+          import java.io.ByteArrayOutputStream;
+          import java.util.HashMap;
+
+          public class UsbPrinterHelper {
+              public static final String PREFS = "srv_print_prefs";
+
+              public static UsbDevice findPrinter(Context ctx, String role) {
+                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+                  SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                  int targetVid = sp.getInt(role + "_vid", -1);
+                  int targetPid = sp.getInt(role + "_pid", -1);
+                  HashMap<String, UsbDevice> list = mgr.getDeviceList();
+                  UsbDevice fallback = null;
+                  for (UsbDevice d : list.values()) {
+                      if (d.getVendorId() == targetVid && d.getProductId() == targetPid) return d;
+                      if (fallback == null) fallback = d;
+                  }
+                  return fallback;
+              }
+
+              public static String sendRaw(Context ctx, UsbDevice device, byte[] data) {
+                  if (device == null) return "No USB printer connected";
+                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+                  if (!mgr.hasPermission(device)) return "USB permission not granted. Open SRV Print Bridge app.";
+                  UsbInterface intf = null;
+                  UsbEndpoint outEp = null;
+                  for (int i = 0; i < device.getInterfaceCount(); i++) {
+                      UsbInterface ui = device.getInterface(i);
+                      for (int j = 0; j < ui.getEndpointCount(); j++) {
+                          UsbEndpoint ep = ui.getEndpoint(j);
+                          if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                              intf = ui;
+                              outEp = ep;
+                              break;
+                          }
+                      }
+                      if (outEp != null) break;
+                  }
+                  if (outEp == null) return "Printer output endpoint not found";
+                  UsbDeviceConnection conn = mgr.openDevice(device);
+                  if (conn == null) return "Failed to open USB device";
+                  conn.claimInterface(intf, true);
+                  int offset = 0;
+                  int chunk = 4096;
+                  while (offset < data.length) {
+                      int len = Math.min(chunk, data.length - offset);
+                      byte[] buf = new byte[len];
+                      System.arraycopy(data, offset, buf, 0, len);
+                      int res = conn.bulkTransfer(outEp, buf, len, 5000);
+                      if (res < 0) {
+                          conn.releaseInterface(intf);
+                          conn.close();
+                          return "USB write error at byte " + offset;
+                      }
+                      offset += len;
+                  }
+                  conn.releaseInterface(intf);
+                  conn.close();
+                  return "OK";
+              }
+
+              public static byte[] bitmapToEscPos(Bitmap src, int targetWidth, int threshold) {
+                  int h = Math.round((float) src.getHeight() * targetWidth / src.getWidth());
+                  Bitmap bmp = Bitmap.createScaledBitmap(src, targetWidth, h, true);
+                  int wBytes = (targetWidth + 7) / 8;
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try {
+                      out.write(new byte[]{0x1B, 0x40});
+                      int slice = 200;
+                      for (int y0 = 0; y0 < h; y0 += slice) {
+                          int sh = Math.min(slice, h - y0);
+                          out.write(new byte[]{0x1D, 0x76, 0x30, 0x00,
+                                  (byte) (wBytes & 0xFF), (byte) ((wBytes >> 8) & 0xFF),
+                                  (byte) (sh & 0xFF), (byte) ((sh >> 8) & 0xFF)});
+                          for (int y = y0; y < y0 + sh; y++) {
+                              for (int xb = 0; xb < wBytes; xb++) {
+                                  byte b = 0;
+                                  for (int bit = 0; bit < 8; bit++) {
+                                      int x = xb * 8 + bit;
+                                      if (x < targetWidth) {
+                                          int c = bmp.getPixel(x, y);
+                                          int gray = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100;
+                                          if (Color.alpha(c) > 128 && gray < threshold) {
+                                              b |= (1 << (7 - bit));
+                                          }
+                                      }
+                                  }
+                                  out.write(b);
+                              }
+                          }
+                      }
+                      out.write(new byte[]{0x1B, 0x64, 0x04});
+                      out.write(new byte[]{0x1D, 0x56, 0x41, 0x03});
+                  } catch (Exception ignored) {}
+                  return out.toByteArray();
+              }
+
+              public static byte[] bitmapToTspl(Bitmap src, int widthMm, int heightMm, int gapMm, int copies, int threshold) {
+                  int targetW = widthMm * 8;
+                  int targetH = heightMm * 8;
+                  Bitmap bmp = Bitmap.createScaledBitmap(src, targetW, targetH, true);
+                  int wBytes = (targetW + 7) / 8;
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try {
+                      String header = "SIZE " + widthMm + " mm, " + heightMm + " mm\r\n" +
+                              "GAP " + gapMm + " mm, 0 mm\r\n" +
+                              "DIRECTION 1\r\n" +
+                              "CLS\r\n" +
+                              "BITMAP 0,0," + wBytes + "," + targetH + ",0,";
+                      out.write(header.getBytes("US-ASCII"));
+                      for (int y = 0; y < targetH; y++) {
+                          for (int xb = 0; xb < wBytes; xb++) {
+                              byte b = (byte) 0xFF;
+                              for (int bit = 0; bit < 8; bit++) {
+                                  int x = xb * 8 + bit;
+                                  if (x < targetW) {
+                                      int c = bmp.getPixel(x, y);
+                                      int gray = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100;
+                                      if (Color.alpha(c) > 128 && gray < threshold) {
+                                          b &= ~(1 << (7 - bit));
+                                      }
+                                  }
+                              }
+                              out.write(b);
+                          }
+                      }
+                      String footer = "\r\nPRINT " + Math.max(1, copies) + ",1\r\n";
+                      out.write(footer.getBytes("US-ASCII"));
+                  } catch (Exception ignored) {}
+                  return out.toByteArray();
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/printbridge/PrintBridgeService.java
+          package com.srv.printbridge;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.hardware.usb.UsbDevice;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.util.Base64;
+          import org.json.JSONObject;
+          import java.io.BufferedInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+
+          public class PrintBridgeService extends Service {
+              private ServerSocket serverSocket;
+              private volatile boolean running = false;
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  startForegroundNotification();
+                  if (!running) {
+                      running = true;
+                      new Thread(this::runServer).start();
+                  }
+                  return START_STICKY;
+              }
+
+              private void startForegroundNotification() {
+                  String chId = "srv_print_ch";
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationChannel ch = new NotificationChannel(chId, "SRV Print Bridge", NotificationManager.IMPORTANCE_LOW);
+                      getSystemService(NotificationManager.class).createNotificationChannel(ch);
+                  }
+                  Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                          ? new Notification.Builder(this, chId)
+                          : new Notification.Builder(this);
+                  b.setContentTitle("SRV Print Bridge Active")
+                   .setContentText("Listening on http://127.0.0.1:8765")
+                   .setSmallIcon(android.R.drawable.ic_menu_send);
+                  startForeground(1, b.build());
+              }
+
+              private void runServer() {
+                  try {
+                      serverSocket = new ServerSocket(8765);
+                      while (running) {
+                          Socket client = serverSocket.accept();
+                          new Thread(() -> handleClient(client)).start();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void handleClient(Socket sock) {
+                  try {
+                      InputStream is = new BufferedInputStream(sock.getInputStream());
+                      OutputStream os = sock.getOutputStream();
+                      StringBuilder headers = new StringBuilder();
+                      int prev = 0, curr;
+                      while ((curr = is.read()) != -1) {
+                          headers.append((char) curr);
+                          if (headers.length() >= 4 && headers.substring(headers.length() - 4).equals("\r\n\r\n")) break;
+                      }
+                      String[] lines = headers.toString().split("\r\n");
+                      if (lines.length == 0) { sock.close(); return; }
+                      String[] req = lines[0].split(" ");
+                      String method = req.length > 0 ? req[0] : "GET";
+                      String path = req.length > 1 ? req[1] : "/";
+                      if (method.equals("OPTIONS")) {
+                          sendResp(os, 200, "{\"ok\":true}");
+                          sock.close();
+                          return;
+                      }
+                      int contentLen = 0;
+                      for (String l : lines) {
+                          if (l.toLowerCase().startsWith("content-length:")) {
+                              contentLen = Integer.parseInt(l.split(":")[1].trim());
+                          }
+                      }
+                      byte[] bodyBytes = new byte[contentLen];
+                      int read = 0;
+                      while (read < contentLen) {
+                          int r = is.read(bodyBytes, read, contentLen - read);
+                          if (r == -1) break;
+                          read += r;
+                      }
+                      String body = new String(bodyBytes, "UTF-8");
+
+                      if (path.equals("/status")) {
+                          UsbDevice rDev = UsbPrinterHelper.findPrinter(this, "receipt");
+                          UsbDevice lDev = UsbPrinterHelper.findPrinter(this, "label");
+                          String json = "{\"status\":\"running\",\"receipt\":\"" + (rDev != null ? rDev.getProductName() : "None") +
+                                  "\",\"label\":\"" + (lDev != null ? lDev.getProductName() : "None") + "\"}";
+                          sendResp(os, 200, json);
+                      } else if (path.equals("/print/receipt")) {
+                          JSONObject j = new JSONObject(body);
+                          String b64 = j.getString("image").replaceFirst("^data:image/[^;]+;base64,", "");
+                          int widthPx = j.optInt("widthPx", 384);
+                          int threshold = j.optInt("threshold", 160);
+                          byte[] imgBytes = Base64.decode(b64, Base64.DEFAULT);
+                          Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+                          byte[] esc = UsbPrinterHelper.bitmapToEscPos(bmp, widthPx, threshold);
+                          String res = UsbPrinterHelper.sendRaw(this, UsbPrinterHelper.findPrinter(this, "receipt"), esc);
+                          sendResp(os, res.equals("OK") ? 200 : 500, "{\"result\":\"" + res + "\"}");
+                      } else if (path.equals("/print/label")) {
+                          JSONObject j = new JSONObject(body);
+                          String b64 = j.getString("image").replaceFirst("^data:image/[^;]+;base64,", "");
+                          int wMm = j.optInt("widthMm", 50);
+                          int hMm = j.optInt("heightMm", 25);
+                          int gMm = j.optInt("gapMm", 2);
+                          int copies = j.optInt("copies", 1);
+                          int threshold = j.optInt("threshold", 160);
+                          byte[] imgBytes = Base64.decode(b64, Base64.DEFAULT);
+                          Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+                          byte[] tspl = UsbPrinterHelper.bitmapToTspl(bmp, wMm, hMm, gMm, copies, threshold);
+                          String res = UsbPrinterHelper.sendRaw(this, UsbPrinterHelper.findPrinter(this, "label"), tspl);
+                          sendResp(os, res.equals("OK") ? 200 : 500, "{\"result\":\"" + res + "\"}");
+                      } else {
+                          sendResp(os, 404, "{\"error\":\"Not found\"}");
+                      }
+                      sock.close();
+                  } catch (Exception e) {
+                      try { sock.close(); } catch (Exception ignored) {}
+                  }
+              }
+
+              private void sendResp(OutputStream os, int code, String json) throws Exception {
+                  String resp = "HTTP/1.1 " + code + " OK\r\n" +
+                          "Access-Control-Allow-Origin: *\r\n" +
+                          "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+                          "Access-Control-Allow-Headers: Content-Type\r\n" +
+                          "Content-Type: application/json\r\n" +
+                          "Content-Length: " + json.getBytes("UTF-8").length + "\r\n\r\n" + json;
+                  os.write(resp.getBytes("UTF-8"));
+                  os.flush();
+              }
+
+              @Override public IBinder onBind(Intent intent) { return null; }
+              @Override public void onDestroy() {
+                  running = false;
+                  try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/printbridge/MainActivity.java
+          package com.srv.printbridge;
+
+          import android.app.Activity;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.hardware.usb.UsbDevice;
+          import android.hardware.usb.UsbManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.util.HashMap;
+
+          public class MainActivity extends Activity {
+              private LinearLayout deviceBox;
+              private TextView statusTxt;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  Intent svc = new Intent(this, PrintBridgeService.class);
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
+                  else startService(svc);
+
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(36, 36, 36, 36);
+
+                  TextView title = new TextView(this);
+                  title.setText("SRV Print Bridge (Direct USB)");
+                  title.setTextSize(22);
+                  title.setTextColor(Color.BLACK);
+                  root.addView(title);
+
+                  statusTxt = new TextView(this);
+                  statusTxt.setText("Bridge Active: http://127.0.0.1:8765\nConnect USB OTG printer and tap Refresh.");
+                  statusTxt.setPadding(0, 16, 0, 24);
+                  root.addView(statusTxt);
+
+                  Button refreshBtn = new Button(this);
+                  refreshBtn.setText("Refresh USB Printers");
+                  refreshBtn.setOnClickListener(v -> refreshDevices());
+                  root.addView(refreshBtn);
+
+                  Button testReceiptBtn = new Button(this);
+                  testReceiptBtn.setText("Test Print: Receipt (58mm)");
+                  testReceiptBtn.setOnClickListener(v -> testPrintReceipt());
+                  root.addView(testReceiptBtn);
+
+                  deviceBox = new LinearLayout(this);
+                  deviceBox.setOrientation(LinearLayout.VERTICAL);
+                  deviceBox.setPadding(0, 24, 0, 0);
+                  root.addView(deviceBox);
+
+                  sv.addView(root);
+                  setContentView(sv);
+                  refreshDevices();
+              }
+
+              private void refreshDevices() {
+                  deviceBox.removeAllViews();
+                  UsbManager mgr = (UsbManager) getSystemService(Context.USB_SERVICE);
+                  HashMap<String, UsbDevice> list = mgr.getDeviceList();
+                  if (list.isEmpty()) {
+                      TextView tv = new TextView(this);
+                      tv.setText("No USB printer detected. Check OTG cable.");
+                      deviceBox.addView(tv);
+                      return;
+                  }
+                  SharedPreferences sp = getSharedPreferences(UsbPrinterHelper.PREFS, MODE_PRIVATE);
+                  for (UsbDevice d : list.values()) {
+                      TextView info = new TextView(this);
+                      info.setText("\nDevice: " + d.getProductName() + " (VID:" + d.getVendorId() + " PID:" + d.getProductId() + ")");
+                      info.setTextColor(Color.BLACK);
+                      deviceBox.addView(info);
+
+                      Button setR = new Button(this);
+                      setR.setText("Set as Receipt Printer + Allow USB");
+                      setR.setOnClickListener(v -> {
+                          sp.edit().putInt("receipt_vid", d.getVendorId()).putInt("receipt_pid", d.getProductId()).apply();
+                          requestPerm(mgr, d);
+                      });
+                      deviceBox.addView(setR);
+
+                      Button setL = new Button(this);
+                      setL.setText("Set as Label Printer + Allow USB");
+                      setL.setOnClickListener(v -> {
+                          sp.edit().putInt("label_vid", d.getVendorId()).putInt("label_pid", d.getProductId()).apply();
+                          requestPerm(mgr, d);
+                      });
+                      deviceBox.addView(setL);
+                  }
+              }
+
+              private void requestPerm(UsbManager mgr, UsbDevice d) {
+                  int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+                  PendingIntent pi = PendingIntent.getBroadcast(this, 0, new Intent("com.srv.USB_PERM"), flags);
+                  mgr.requestPermission(d, pi);
+                  Toast.makeText(this, "Saved! Tap OK on USB popup.", Toast.LENGTH_SHORT).show();
+              }
+
+              private void testPrintReceipt() {
+                  Bitmap bmp = Bitmap.createBitmap(384, 140, Bitmap.Config.ARGB_8888);
+                  Canvas c = new Canvas(bmp);
+                  c.drawColor(Color.WHITE);
+                  Paint p = new Paint();
+                  p.setColor(Color.BLACK);
+                  p.setTextSize(30);
+                  p.setFakeBoldText(true);
+                  c.drawText("श्री राम वस्त्रालय", 60, 50, p);
+                  p.setTextSize(22);
+                  c.drawText("SRV Print Bridge: OK!", 50, 100, p);
+                  byte[] esc = UsbPrinterHelper.bitmapToEscPos(bmp, 384, 160);
+                  String res = UsbPrinterHelper.sendRaw(this, UsbPrinterHelper.findPrinter(this, "receipt"), esc);
+                  Toast.makeText(this, "Test Print: " + res, Toast.LENGTH_LONG).show();
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload SRV-Print-Bridge APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SRV-Print-Bridge-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
