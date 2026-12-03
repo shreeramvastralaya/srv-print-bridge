@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.2 Universal Project
+      - name: Generate SRV Print Bridge v1.3 Universal Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
           mkdir -p app/src/main/res/xml
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName "1.2"
+                  versionCode 4
+                  versionName "1.3"
               }
               buildTypes {
                   release {
@@ -274,6 +274,8 @@ jobs:
           import android.graphics.Canvas;
           import android.graphics.Color;
           import android.graphics.pdf.PdfRenderer;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.os.ParcelFileDescriptor;
           import android.print.PrintAttributes;
           import android.print.PrinterCapabilitiesInfo;
@@ -282,6 +284,7 @@ jobs:
           import android.printservice.PrintJob;
           import android.printservice.PrintService;
           import android.printservice.PrinterDiscoverySession;
+          import android.widget.Toast;
           import java.io.File;
           import java.io.FileInputStream;
           import java.io.FileOutputStream;
@@ -290,38 +293,51 @@ jobs:
 
           public class SrvPrintService extends PrintService {
 
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+              private PrinterInfo buildPrinterInfo() {
+                  PrinterId id = generatePrinterId("srv_thermal_80mm");
+                  PrintAttributes.MediaSize roll80 = new PrintAttributes.MediaSize(
+                          "SRV_ROLL_80MM", "80mm Thermal Roll", 3150, 11800);
+                  PrintAttributes.Resolution res = new PrintAttributes.Resolution(
+                          "SRV_203DPI", "203 DPI", 203, 203);
+
+                  PrinterCapabilitiesInfo caps = new PrinterCapabilitiesInfo.Builder(id)
+                          .addMediaSize(roll80, true)
+                          .addMediaSize(PrintAttributes.MediaSize.ISO_A4, false)
+                          .addResolution(res, true)
+                          .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,
+                                  PrintAttributes.COLOR_MODE_MONOCHROME)
+                          .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                          .build();
+
+                  return new PrinterInfo.Builder(
+                          id, "SRV Thermal Printer (80mm)", PrinterInfo.STATUS_IDLE)
+                          .setDescription("Direct USB OTG Thermal Printer")
+                          .setCapabilities(caps)
+                          .build();
+              }
+
               @Override
               protected PrinterDiscoverySession onCreatePrinterDiscoverySession() {
                   return new PrinterDiscoverySession() {
                       @Override
                       public void onStartPrinterDiscovery(List<PrinterId> priorityList) {
-                          PrinterId id = generatePrinterId("srv_thermal_80mm");
-                          PrintAttributes.MediaSize roll80 = new PrintAttributes.MediaSize(
-                                  "SRV_ROLL_80MM", "80mm Thermal Roll", 3150, 11800);
-                          PrintAttributes.Resolution res = new PrintAttributes.Resolution(
-                                  "SRV_203DPI", "203 DPI", 203, 203);
-
-                          PrinterCapabilitiesInfo caps = new PrinterCapabilitiesInfo.Builder(id)
-                                  .addMediaSize(roll80, true)
-                                  .addMediaSize(PrintAttributes.MediaSize.ISO_A4, false)
-                                  .addResolution(res, true)
-                                  .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,
-                                          PrintAttributes.COLOR_MODE_MONOCHROME)
-                                  .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                                  .build();
-
-                          PrinterInfo printer = new PrinterInfo.Builder(
-                                  id, "SRV Thermal Printer (80mm)", PrinterInfo.STATUS_IDLE)
-                                  .setDescription("Direct USB OTG Thermal Printer")
-                                  .setCapabilities(caps)
-                                  .build();
-
-                          addPrinters(Collections.singletonList(printer));
+                          addPrinters(Collections.singletonList(buildPrinterInfo()));
                       }
 
                       @Override public void onStopPrinterDiscovery() {}
-                      @Override public void onValidatePrinters(List<PrinterId> printerIds) {}
-                      @Override public void onStartPrinterStateTracking(PrinterId printerId) {}
+
+                      @Override
+                      public void onValidatePrinters(List<PrinterId> printerIds) {
+                          addPrinters(Collections.singletonList(buildPrinterInfo()));
+                      }
+
+                      @Override
+                      public void onStartPrinterStateTracking(PrinterId printerId) {
+                          addPrinters(Collections.singletonList(buildPrinterInfo()));
+                      }
+
                       @Override public void onStopPrinterStateTracking(PrinterId printerId) {}
                       @Override public void onDestroy() {}
                   };
@@ -330,30 +346,34 @@ jobs:
               @Override
               protected void onPrintJobQueued(PrintJob printJob) {
                   printJob.start();
+                  Toast.makeText(this, "🖨️ SRV Printing started...", Toast.LENGTH_SHORT).show();
+
+                  final ParcelFileDescriptor pfd = printJob.getDocument().getData();
+                  if (pfd == null) {
+                      printJob.fail("Empty print document");
+                      return;
+                  }
+
                   new Thread(() -> {
                       File tempPdf = new File(getCacheDir(), "srv_job_" + System.currentTimeMillis() + ".pdf");
+                      String result = "OK";
                       try {
-                          ParcelFileDescriptor pfd = printJob.getDocument().getData();
-                          if (pfd == null) {
-                              printJob.fail("Empty print document");
-                              return;
-                          }
                           try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
                                FileOutputStream fos = new FileOutputStream(tempPdf)) {
                               byte[] buf = new byte[8192];
                               int n;
                               while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                          } finally {
+                              try { pfd.close(); } catch (Exception ignored) {}
                           }
-                          pfd.close();
 
                           ParcelFileDescriptor seekablePfd = ParcelFileDescriptor.open(
                                   tempPdf, ParcelFileDescriptor.MODE_READ_ONLY);
                           PdfRenderer renderer = new PdfRenderer(seekablePfd);
 
-                          String lastErr = "OK";
                           for (int i = 0; i < renderer.getPageCount(); i++) {
                               PdfRenderer.Page page = renderer.openPage(i);
-                              int targetW = 576; // 80mm thermal width
+                              int targetW = 576;
                               int targetH = Math.max(1, (int) ((double) page.getHeight() * targetW / page.getWidth()));
                               Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
                               Canvas c = new Canvas(bmp);
@@ -366,23 +386,28 @@ jobs:
                               if (trimmed != null) {
                                   byte[] escpos = UsbPrinterHelper.bitmapToEscPos(trimmed, 576, 175);
                                   trimmed.recycle();
-                                  lastErr = UsbPrinterHelper.writeRawToUsb(this, escpos);
-                                  if (!"OK".equals(lastErr)) break;
+                                  result = UsbPrinterHelper.writeRawToUsb(SrvPrintService.this, escpos);
+                                  if (!"OK".equals(result)) break;
                               }
                           }
                           renderer.close();
                           seekablePfd.close();
-
-                          if ("OK".equals(lastErr)) {
-                              printJob.complete();
-                          } else {
-                              printJob.fail(lastErr);
-                          }
                       } catch (Exception e) {
-                          printJob.fail("Print error: " + e.getMessage());
+                          result = "Print error: " + e.getMessage();
                       } finally {
                           if (tempPdf.exists()) tempPdf.delete();
                       }
+
+                      final String finalRes = result;
+                      mainHandler.post(() -> {
+                          if ("OK".equals(finalRes)) {
+                              printJob.complete();
+                              Toast.makeText(SrvPrintService.this, "✅ SRV Print Complete!", Toast.LENGTH_SHORT).show();
+                          } else {
+                              printJob.fail(finalRes);
+                              Toast.makeText(SrvPrintService.this, "❌ SRV Print Failed: " + finalRes, Toast.LENGTH_LONG).show();
+                          }
+                      });
                   }).start();
               }
 
@@ -465,7 +490,7 @@ jobs:
                   root.setPadding(32, 32, 32, 32);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.2 (Universal)");
+                  title.setText("SRV Print Bridge v1.3 (Universal)");
                   title.setTextSize(22);
                   title.setTextColor(Color.BLACK);
                   root.addView(title);
@@ -579,7 +604,7 @@ jobs:
               }
 
               private void sendTestPrint() {
-                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.2 (80mm)\n    Universal Print: READY!\n\n\n\n";
+                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.3 (80mm)\n    Universal Print: READY!\n\n\n\n";
                   ByteArrayOutputStream baos = new ByteArrayOutputStream();
                   try {
                       baos.write(new byte[]{0x1B, 0x40});
@@ -676,8 +701,9 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.2 APK
+      - name: Upload SRV-Print-Bridge v1.3 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.2-APK
+          name: SRV-Print-Bridge-v1.3-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
