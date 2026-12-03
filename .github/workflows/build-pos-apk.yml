@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v1.3 Android Project
+      - name: Generate SRV POS v1.4 Android Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 4
-                  versionName "1.3"
+                  versionCode 5
+                  versionName "1.4"
               }
               buildTypes {
                   release {
@@ -143,12 +143,13 @@ jobs:
           import com.journeyapps.barcodescanner.DefaultDecoderFactory;
           import com.journeyapps.barcodescanner.camera.CameraSettings;
           import org.json.JSONObject;
-          import java.util.Collections;
+          import java.util.Arrays;
           import java.util.List;
 
           public class MainActivity extends Activity {
               private static final int CAMERA_PERM_REQ = 101;
               private static final long SCAN_COOLDOWN_MS = 1500;
+              private static final String SRV_PATTERN = "^[A-Za-z0-9]*-\\d+(\\.\\d+)?(-\\d+(\\.\\d+)?)?$";
               private WebView webView;
               private FrameLayout scannerContainer;
               private DecoratedBarcodeView barcodeView;
@@ -186,9 +187,9 @@ jobs:
                           ViewGroup.LayoutParams.MATCH_PARENT,
                           ViewGroup.LayoutParams.MATCH_PARENT));
                   barcodeView.setStatusText("");
-                  // Strict lock to CODE_128 only (blocks all UPI QR & random patterns)
+                  // Allow SRV QR_CODE + Legacy CODE_128 only
                   barcodeView.getBarcodeView().setDecoderFactory(
-                          new DefaultDecoderFactory(Collections.singletonList(BarcodeFormat.CODE_128)));
+                          new DefaultDecoderFactory(Arrays.asList(BarcodeFormat.QR_CODE, BarcodeFormat.CODE_128)));
                   scannerContainer.addView(barcodeView);
 
                   // Control bar over scanner
@@ -203,7 +204,7 @@ jobs:
                   topBar.setLayoutParams(barLp);
 
                   scanStatusTxt = new TextView(this);
-                  scanStatusTxt.setText("📷 बैक कैमरा चालू...");
+                  scanStatusTxt.setText("📷 बैक कैमरा चालू (QR/Bar)...");
                   scanStatusTxt.setTextColor(Color.WHITE);
                   scanStatusTxt.setTextSize(14);
                   scanStatusTxt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -282,32 +283,45 @@ jobs:
                       @Override
                       public void barcodeResult(BarcodeResult result) {
                           if (result == null || result.getText() == null) return;
-                          String code = result.getText().trim();
-                          if (code.isEmpty()) return;
+                          String raw = result.getText().trim();
+                          if (raw.isEmpty()) return;
 
-                          // Strict SRV format check: e.g. SATE186-250-0, -250-0, CLOTH-500
-                          if (!code.matches("^[A-Za-z0-9]*-\\d+(\\.\\d+)?(-\\d+(\\.\\d+)?)?$")) {
+                          BarcodeFormat fmt = result.getBarcodeFormat();
+                          String cleanCode = null;
+
+                          if (fmt == BarcodeFormat.QR_CODE) {
+                              // Strict QR filter: MUST start with "SRV:" (blocks all UPI/Payment QRs)
+                              if (!raw.startsWith("SRV:")) return;
+                              String stripped = raw.substring(4).trim();
+                              if (!stripped.matches(SRV_PATTERN)) return;
+                              cleanCode = stripped;
+                          } else if (fmt == BarcodeFormat.CODE_128) {
+                              // Legacy 1D barcode support
+                              if (!raw.matches(SRV_PATTERN)) return;
+                              cleanCode = raw;
+                          } else {
                               return;
                           }
 
                           long now = System.currentTimeMillis();
                           if (now - lastScanTime < SCAN_COOLDOWN_MS) return;
 
-                          boolean isRepeat = code.equals(lastScannedCode);
-                          lastScannedCode = code;
+                          boolean isRepeat = cleanCode.equals(lastScannedCode);
+                          lastScannedCode = cleanCode;
                           lastScanTime = now;
 
                           playScanBeep(isRepeat);
 
+                          final String finalCode = cleanCode;
                           runOnUiThread(() -> {
                               if (isRepeat) {
-                                  scanStatusTxt.setText("🔁 रिपीट: " + code);
+                                  scanStatusTxt.setText("🔁 रिपीट: " + finalCode);
                                   scanStatusTxt.setTextColor(Color.parseColor("#F1C40F"));
                               } else {
-                                  scanStatusTxt.setText("✅ स्कैन: " + code);
+                                  scanStatusTxt.setText("✅ स्कैन: " + finalCode);
                                   scanStatusTxt.setTextColor(Color.parseColor("#2ECC71"));
                               }
-                              String quoted = JSONObject.quote(code);
+                              String quoted = JSONObject.quote(finalCode);
                               webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + "); }", null);
                           });
                       }
@@ -330,7 +344,6 @@ jobs:
                           toneGen = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
                       }
                       if (isRepeat) {
-                          // Distinct double-beep for repeat item
                           toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180);
                           mainHandler.postDelayed(() -> {
                               try {
@@ -338,7 +351,6 @@ jobs:
                               } catch (Exception ignored) {}
                           }, 220);
                       } else {
-                          // Crisp single beep for new item
                           toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 130);
                       }
                   } catch (Exception ignored) {}
@@ -357,7 +369,7 @@ jobs:
                   barcodeView.getBarcodeView().setCameraSettings(settings);
                   barcodeView.resume();
                   scanStatusTxt.setTextColor(Color.WHITE);
-                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू..." : "📷 बैक कैमरा चालू...");
+                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू (QR)..." : "📷 बैक कैमरा चालू (QR/Bar)...");
               }
 
               private void checkPermAndStartScan() {
@@ -376,7 +388,7 @@ jobs:
                   settings.setRequestedCameraId(useFrontCamera ? 1 : 0);
                   barcodeView.getBarcodeView().setCameraSettings(settings);
                   scanStatusTxt.setTextColor(Color.WHITE);
-                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू..." : "📷 बैक कैमरा चालू...");
+                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू (QR)..." : "📷 बैक कैमरा चालू (QR/Bar)...");
                   scannerContainer.setVisibility(View.VISIBLE);
                   barcodeView.resume();
               }
@@ -786,6 +798,7 @@ jobs:
                   function checkAndProcess() {
                       let val = document.getElementById('rate').value.trim();
                       if(!val) return;
+                      if(val.startsWith('SRV:')) val = val.substring(4).trim();
                       if(document.getElementById('savedOverlay').style.display === 'flex') { clearBillData(); resetPrintButton(); }
 
                       if(val.includes('-')) {
@@ -1278,8 +1291,8 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS v1.3 APK
+      - name: Upload SRV-POS v1.4 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v1.3-APK
+          name: SRV-POS-v1.4-APK
           path: app/build/outputs/apk/debug/app-debug.apk
