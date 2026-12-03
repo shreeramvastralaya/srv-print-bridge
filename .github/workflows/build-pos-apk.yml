@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.1"
+                  versionCode 3
+                  versionName "1.2"
               }
               buildTypes {
                   release {
@@ -85,6 +85,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.VIBRATE" />
               <application
                   android:label="SRV POS"
                   android:allowBackup="true"
@@ -107,29 +108,115 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/srv/pos/MainActivity.java
           package com.srv.pos;
 
+          import android.Manifest;
           import android.app.Activity;
           import android.content.Context;
-          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
           import android.os.Bundle;
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
           import android.print.PrintManager;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
-          import com.google.zxing.integration.android.IntentIntegrator;
-          import com.google.zxing.integration.android.IntentResult;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import com.google.zxing.ResultPoint;
+          import com.google.zxing.client.android.BeepManager;
+          import com.journeyapps.barcodescanner.BarcodeCallback;
+          import com.journeyapps.barcodescanner.BarcodeResult;
+          import com.journeyapps.barcodescanner.DecoratedBarcodeView;
           import org.json.JSONObject;
+          import java.util.List;
 
           public class MainActivity extends Activity {
+              private static final int CAMERA_PERM_REQ = 101;
               private WebView webView;
+              private FrameLayout scannerContainer;
+              private DecoratedBarcodeView barcodeView;
+              private TextView scanStatusTxt;
+              private BeepManager beepManager;
+              private boolean isScanning = false;
+              private boolean torchOn = false;
+              private String lastScannedCode = "";
+              private long lastScanTime = 0;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  beepManager = new BeepManager(this);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setLayoutParams(new ViewGroup.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.MATCH_PARENT));
+
+                  // --- TOP: CONTINUOUS LIVE SCANNER CONTAINER ---
+                  scannerContainer = new FrameLayout(this);
+                  scannerContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.36f));
+                  scannerContainer.setBackgroundColor(Color.BLACK);
+                  scannerContainer.setVisibility(View.GONE);
+
+                  barcodeView = new DecoratedBarcodeView(this);
+                  barcodeView.setLayoutParams(new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.MATCH_PARENT));
+                  barcodeView.setStatusText("");
+                  scannerContainer.addView(barcodeView);
+
+                  // Control bar over scanner
+                  LinearLayout topBar = new LinearLayout(this);
+                  topBar.setOrientation(LinearLayout.HORIZONTAL);
+                  topBar.setBackgroundColor(Color.parseColor("#CC1E272E"));
+                  topBar.setPadding(16, 8, 16, 8);
+                  topBar.setGravity(Gravity.CENTER_VERTICAL);
+                  FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+                  topBar.setLayoutParams(barLp);
+
+                  scanStatusTxt = new TextView(this);
+                  scanStatusTxt.setText("📷 लगातार स्कैन चालू...");
+                  scanStatusTxt.setTextColor(Color.WHITE);
+                  scanStatusTxt.setTextSize(15);
+                  scanStatusTxt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                  topBar.addView(scanStatusTxt);
+
+                  Button torchBtn = new Button(this);
+                  torchBtn.setText("🔦");
+                  torchBtn.setTextSize(16);
+                  torchBtn.setOnClickListener(v -> {
+                      torchOn = !torchOn;
+                      if (torchOn) barcodeView.setTorchOn();
+                      else barcodeView.setTorchOff();
+                  });
+                  topBar.addView(torchBtn);
+
+                  Button closeBtn = new Button(this);
+                  closeBtn.setText("✖ बंद");
+                  closeBtn.setBackgroundColor(Color.parseColor("#C0392B"));
+                  closeBtn.setTextColor(Color.WHITE);
+                  closeBtn.setOnClickListener(v -> stopContinuousScan());
+                  topBar.addView(closeBtn);
+
+                  scannerContainer.addView(topBar);
+                  root.addView(scannerContainer);
+
+                  // --- BOTTOM: POS WEBVIEW ---
                   webView = new WebView(this);
+                  webView.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.64f));
                   WebSettings ws = webView.getSettings();
                   ws.setJavaScriptEnabled(true);
                   ws.setDomStorageEnabled(true);
@@ -152,34 +239,103 @@ jobs:
                       @JavascriptInterface
                       public void startScan() {
                           runOnUiThread(() -> {
-                              IntentIntegrator integrator = new IntentIntegrator(MainActivity.this);
-                              integrator.setDesiredBarcodeFormats(IntentIntegrator.ALL_CODE_TYPES);
-                              integrator.setPrompt("बारकोड या QR कोड स्कैन करें (Volume Up = Flash)");
-                              integrator.setBeepEnabled(true);
-                              integrator.setOrientationLocked(true);
-                              integrator.initiateScan();
+                              if (isScanning) {
+                                  stopContinuousScan();
+                              } else {
+                                  checkPermAndStartScan();
+                              }
                           });
                       }
                   }, "AndroidPrint");
-                  setContentView(webView);
+
+                  root.addView(webView);
+                  setContentView(root);
                   webView.loadUrl("file:///android_asset/pos.html");
+
+                  barcodeView.decodeContinuous(new BarcodeCallback() {
+                      @Override
+                      public void barcodeResult(BarcodeResult result) {
+                          if (result == null || result.getText() == null) return;
+                          String code = result.getText().trim();
+                          if (code.isEmpty()) return;
+
+                          long now = System.currentTimeMillis();
+                          // Same item repeat: 1.5 sec gap | Different item: 0.6 sec gap
+                          long minGap = code.equals(lastScannedCode) ? 1500 : 600;
+                          if (now - lastScanTime < minGap) return;
+
+                          lastScannedCode = code;
+                          lastScanTime = now;
+                          beepManager.playBeepSoundAndVibrate();
+
+                          runOnUiThread(() -> {
+                              scanStatusTxt.setText("✅ स्कैन: " + code);
+                              String quoted = JSONObject.quote(code);
+                              webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + "); }", null);
+                          });
+                      }
+
+                      @Override
+                      public void possibleResultPoints(List<ResultPoint> resultPoints) {}
+                  });
+              }
+
+              private void checkPermAndStartScan() {
+                  if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                      openContinuousScan();
+                  } else {
+                      requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERM_REQ);
+                  }
+              }
+
+              private void openContinuousScan() {
+                  isScanning = true;
+                  lastScannedCode = "";
+                  lastScanTime = 0;
+                  scanStatusTxt.setText("📷 लगातार स्कैन चालू...");
+                  scannerContainer.setVisibility(View.VISIBLE);
+                  barcodeView.resume();
+              }
+
+              private void stopContinuousScan() {
+                  isScanning = false;
+                  if (torchOn) {
+                      torchOn = false;
+                      barcodeView.setTorchOff();
+                  }
+                  barcodeView.pause();
+                  scannerContainer.setVisibility(View.GONE);
               }
 
               @Override
-              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-                  IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
-                  if (result != null) {
-                      if (result.getContents() != null) {
-                          String code = JSONObject.quote(result.getContents());
-                          webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + code + "); }", null);
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  if (requestCode == CAMERA_PERM_REQ) {
+                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                          openContinuousScan();
+                      } else {
+                          Toast.makeText(this, "कैमरा परमिशन Allow करें (While using the app)", Toast.LENGTH_LONG).show();
                       }
-                  } else {
-                      super.onActivityResult(requestCode, resultCode, data);
                   }
               }
 
               @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (isScanning) barcodeView.resume();
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  if (isScanning) barcodeView.pause();
+              }
+
+              @Override
               public void onBackPressed() {
+                  if (isScanning) {
+                      stopContinuousScan();
+                      return;
+                  }
                   webView.evaluateJavascript(
                       "(function(){ if(typeof handleAndroidBack==='function'){ return handleAndroidBack(); } return false; })()",
                       val -> {
@@ -360,7 +516,7 @@ jobs:
               <div class="input-panel">
                   <div class="row">
                       <input type="text" inputmode="none" id="rate" placeholder="MAGIC BOX" autofocus autocomplete="off">
-                      <button class="scan-btn" onclick="openCameraScanner()" title="Camera Scan">📷</button>
+                      <button class="scan-btn" onclick="openCameraScanner()" title="Continuous Camera Scan">📷</button>
                       <input type="text" inputmode="none" id="customDisc" placeholder="Disc%">
                       <input type="text" inputmode="none" id="qty" placeholder="1">
                   </div>
@@ -487,6 +643,10 @@ jobs:
                       clearTimeout(typingTimer);
                       document.getElementById('rate').value = code.trim();
                       checkAndProcess();
+                      setTimeout(() => {
+                          let el = document.getElementById('screenTotalDiv');
+                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                      }, 80);
                   }
 
                   function handleAndroidBack() {
@@ -562,7 +722,7 @@ jobs:
                       let discAmt = Math.round((rate * discPercent) / 100);
                       let finalRate = rate - discAmt;
                       let total = finalRate * qty;
-                      billData.push({ id: Date.now(), name: name, rate: rate, qty: qty, disc: discAmt, total: total });
+                      billData.push({ id: Date.now() + Math.random(), name: name, rate: rate, qty: qty, disc: discAmt, total: total });
                       renderBill();
                       resetInputs();
                   }
