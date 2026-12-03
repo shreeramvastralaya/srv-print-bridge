@@ -3,8 +3,7 @@ name: Build SRV Print Bridge APK
 on:
   push:
     paths:
-      - '.github/workflows/build-bridge-apk.yml'
-      - '.github/workflows/main.yml'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
 jobs:
@@ -22,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.1 Project
+      - name: Generate SRV Print Bridge v1.2 Universal Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
           mkdir -p app/src/main/res/xml
@@ -63,8 +62,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.1"
+                  versionCode 3
+                  versionName "1.2"
               }
               buildTypes {
                   release {
@@ -84,6 +83,12 @@ jobs:
           <resources>
               <usb-device />
           </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/printservice.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <print-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:vendor="Shri Ram Vastralaya" />
           EOF
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
@@ -111,8 +116,281 @@ jobs:
                           android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                           android:resource="@xml/device_filter" />
                   </activity>
+
+                  <service
+                      android:name=".SrvPrintService"
+                      android:label="SRV Thermal Printer"
+                      android:permission="android.permission.BIND_PRINT_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.printservice.PrintService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.printservice"
+                          android:resource="@xml/printservice" />
+                  </service>
               </application>
           </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/bridge/UsbPrinterHelper.java
+          package com.srv.bridge;
+
+          import android.content.Context;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.hardware.usb.UsbConstants;
+          import android.hardware.usb.UsbDevice;
+          import android.hardware.usb.UsbDeviceConnection;
+          import android.hardware.usb.UsbEndpoint;
+          import android.hardware.usb.UsbInterface;
+          import android.hardware.usb.UsbManager;
+          import java.io.ByteArrayOutputStream;
+          import java.util.HashMap;
+
+          public class UsbPrinterHelper {
+              public static UsbDevice preferredDevice = null;
+
+              public static UsbDevice getTargetDevice(Context ctx) {
+                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+                  if (preferredDevice != null && mgr.getDeviceList().containsValue(preferredDevice)) {
+                      return preferredDevice;
+                  }
+                  HashMap<String, UsbDevice> map = mgr.getDeviceList();
+                  if (map != null && !map.isEmpty()) {
+                      preferredDevice = map.values().iterator().next();
+                      return preferredDevice;
+                  }
+                  return null;
+              }
+
+              public static String writeRawToUsb(Context ctx, byte[] data) {
+                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+                  UsbDevice device = getTargetDevice(ctx);
+                  if (device == null) return "No USB printer connected";
+                  if (!mgr.hasPermission(device)) return "USB permission not granted";
+
+                  UsbInterface targetIntf = null;
+                  UsbEndpoint outEp = null;
+                  for (int i = 0; i < device.getInterfaceCount(); i++) {
+                      UsbInterface intf = device.getInterface(i);
+                      for (int j = 0; j < intf.getEndpointCount(); j++) {
+                          UsbEndpoint ep = intf.getEndpoint(j);
+                          if (ep.getDirection() == UsbConstants.USB_DIR_OUT &&
+                              ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                              targetIntf = intf;
+                              outEp = ep;
+                              break;
+                          }
+                      }
+                      if (outEp != null) break;
+                  }
+                  if (outEp == null) return "No bulk OUT endpoint found";
+
+                  UsbDeviceConnection conn = mgr.openDevice(device);
+                  if (conn == null) return "Failed to open USB device";
+                  try {
+                      conn.claimInterface(targetIntf, true);
+                      int offset = 0;
+                      int chunk = 4096;
+                      while (offset < data.length) {
+                          int len = Math.min(chunk, data.length - offset);
+                          byte[] slice = new byte[len];
+                          System.arraycopy(data, offset, slice, 0, len);
+                          int sent = conn.bulkTransfer(outEp, slice, len, 5000);
+                          if (sent < 0) return "USB write failed";
+                          offset += len;
+                      }
+                      return "OK";
+                  } finally {
+                      conn.releaseInterface(targetIntf);
+                      conn.close();
+                  }
+              }
+
+              public static Bitmap trimBottomWhitespace(Bitmap bmp) {
+                  int w = bmp.getWidth();
+                  int h = bmp.getHeight();
+                  int[] row = new int[w];
+                  int lastNonWhite = -1;
+                  for (int y = h - 1; y >= 0; y--) {
+                      bmp.getPixels(row, 0, w, 0, y, w, 1);
+                      for (int x = 0; x < w; x++) {
+                          int c = row[x];
+                          int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
+                          if (gray < 240) {
+                              lastNonWhite = y;
+                              break;
+                          }
+                      }
+                      if (lastNonWhite != -1) break;
+                  }
+                  if (lastNonWhite == -1) return null;
+                  int newH = Math.min(h, lastNonWhite + 24);
+                  return Bitmap.createBitmap(bmp, 0, 0, w, newH);
+              }
+
+              public static byte[] bitmapToEscPos(Bitmap bmp, int targetWidth, int threshold) {
+                  int w = targetWidth;
+                  int h = (int) ((double) bmp.getHeight() * w / bmp.getWidth());
+                  if (h < 1) h = 1;
+                  Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
+                  int widthBytes = (w + 7) / 8;
+
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  out.write(0x1B); out.write(0x40); // Init
+                  out.write(0x1D); out.write(0x76); out.write(0x30); out.write(0x00);
+                  out.write(widthBytes & 0xFF);
+                  out.write((widthBytes >> 8) & 0xFF);
+                  out.write(h & 0xFF);
+                  out.write((h >> 8) & 0xFF);
+
+                  int[] pixels = new int[w * h];
+                  scaled.getPixels(pixels, 0, w, 0, 0, w, h);
+                  for (int y = 0; y < h; y++) {
+                      for (int xByte = 0; xByte < widthBytes; xByte++) {
+                          int b = 0;
+                          for (int bit = 0; bit < 8; bit++) {
+                              int x = xByte * 8 + bit;
+                              if (x < w) {
+                                  int c = pixels[y * w + x];
+                                  int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
+                                  if (gray < threshold) b |= (1 << (7 - bit));
+                              }
+                          }
+                          out.write(b);
+                      }
+                  }
+                  out.write(0x1B); out.write(0x64); out.write(0x04); // Feed 4 lines
+                  return out.toByteArray();
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/bridge/SrvPrintService.java
+          package com.srv.bridge;
+
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.pdf.PdfRenderer;
+          import android.os.ParcelFileDescriptor;
+          import android.print.PrintAttributes;
+          import android.print.PrinterCapabilitiesInfo;
+          import android.print.PrinterId;
+          import android.print.PrinterInfo;
+          import android.printservice.PrintJob;
+          import android.printservice.PrintService;
+          import android.printservice.PrinterDiscoverySession;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.util.Collections;
+          import java.util.List;
+
+          public class SrvPrintService extends PrintService {
+
+              @Override
+              protected PrinterDiscoverySession onCreatePrinterDiscoverySession() {
+                  return new PrinterDiscoverySession() {
+                      @Override
+                      public void onStartPrinterDiscovery(List<PrinterId> priorityList) {
+                          PrinterId id = generatePrinterId("srv_thermal_80mm");
+                          PrintAttributes.MediaSize roll80 = new PrintAttributes.MediaSize(
+                                  "SRV_ROLL_80MM", "80mm Thermal Roll", 3150, 11800);
+                          PrintAttributes.Resolution res = new PrintAttributes.Resolution(
+                                  "SRV_203DPI", "203 DPI", 203, 203);
+
+                          PrinterCapabilitiesInfo caps = new PrinterCapabilitiesInfo.Builder(id)
+                                  .addMediaSize(roll80, true)
+                                  .addMediaSize(PrintAttributes.MediaSize.ISO_A4, false)
+                                  .addResolution(res, true)
+                                  .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,
+                                          PrintAttributes.COLOR_MODE_MONOCHROME)
+                                  .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                                  .build();
+
+                          PrinterInfo printer = new PrinterInfo.Builder(
+                                  id, "SRV Thermal Printer (80mm)", PrinterInfo.STATUS_IDLE)
+                                  .setDescription("Direct USB OTG Thermal Printer")
+                                  .setCapabilities(caps)
+                                  .build();
+
+                          addPrinters(Collections.singletonList(printer));
+                      }
+
+                      @Override public void onStopPrinterDiscovery() {}
+                      @Override public void onValidatePrinters(List<PrinterId> printerIds) {}
+                      @Override public void onStartPrinterStateTracking(PrinterId printerId) {}
+                      @Override public void onStopPrinterStateTracking(PrinterId printerId) {}
+                      @Override public void onDestroy() {}
+                  };
+              }
+
+              @Override
+              protected void onPrintJobQueued(PrintJob printJob) {
+                  printJob.start();
+                  new Thread(() -> {
+                      File tempPdf = new File(getCacheDir(), "srv_job_" + System.currentTimeMillis() + ".pdf");
+                      try {
+                          ParcelFileDescriptor pfd = printJob.getDocument().getData();
+                          if (pfd == null) {
+                              printJob.fail("Empty print document");
+                              return;
+                          }
+                          try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
+                               FileOutputStream fos = new FileOutputStream(tempPdf)) {
+                              byte[] buf = new byte[8192];
+                              int n;
+                              while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                          }
+                          pfd.close();
+
+                          ParcelFileDescriptor seekablePfd = ParcelFileDescriptor.open(
+                                  tempPdf, ParcelFileDescriptor.MODE_READ_ONLY);
+                          PdfRenderer renderer = new PdfRenderer(seekablePfd);
+
+                          String lastErr = "OK";
+                          for (int i = 0; i < renderer.getPageCount(); i++) {
+                              PdfRenderer.Page page = renderer.openPage(i);
+                              int targetW = 576; // 80mm thermal width
+                              int targetH = Math.max(1, (int) ((double) page.getHeight() * targetW / page.getWidth()));
+                              Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+                              Canvas c = new Canvas(bmp);
+                              c.drawColor(Color.WHITE);
+                              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                              page.close();
+
+                              Bitmap trimmed = UsbPrinterHelper.trimBottomWhitespace(bmp);
+                              bmp.recycle();
+                              if (trimmed != null) {
+                                  byte[] escpos = UsbPrinterHelper.bitmapToEscPos(trimmed, 576, 175);
+                                  trimmed.recycle();
+                                  lastErr = UsbPrinterHelper.writeRawToUsb(this, escpos);
+                                  if (!"OK".equals(lastErr)) break;
+                              }
+                          }
+                          renderer.close();
+                          seekablePfd.close();
+
+                          if ("OK".equals(lastErr)) {
+                              printJob.complete();
+                          } else {
+                              printJob.fail(lastErr);
+                          }
+                      } catch (Exception e) {
+                          printJob.fail("Print error: " + e.getMessage());
+                      } finally {
+                          if (tempPdf.exists()) tempPdf.delete();
+                      }
+                  }).start();
+              }
+
+              @Override
+              protected void onRequestCancelPrintJob(PrintJob printJob) {
+                  printJob.cancel();
+              }
+          }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/srv/bridge/MainActivity.java
@@ -127,14 +405,11 @@ jobs:
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
           import android.graphics.Color;
-          import android.hardware.usb.UsbConstants;
           import android.hardware.usb.UsbDevice;
-          import android.hardware.usb.UsbDeviceConnection;
-          import android.hardware.usb.UsbEndpoint;
-          import android.hardware.usb.UsbInterface;
           import android.hardware.usb.UsbManager;
           import android.os.Build;
           import android.os.Bundle;
+          import android.provider.Settings;
           import android.util.Base64;
           import android.widget.Button;
           import android.widget.LinearLayout;
@@ -154,9 +429,7 @@ jobs:
           public class MainActivity extends Activity {
               private static final String ACTION_USB_PERMISSION = "com.srv.bridge.USB_PERMISSION";
               private UsbManager usbManager;
-              private UsbDevice selectedDevice;
               private LinearLayout deviceListLayout;
-              private TextView statusTxt;
               private ServerSocket serverSocket;
               private boolean serverRunning = false;
 
@@ -168,7 +441,7 @@ jobs:
                           UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                           boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                           if (granted && device != null) {
-                              selectedDevice = device;
+                              UsbPrinterHelper.preferredDevice = device;
                               Toast.makeText(context, "✅ USB Permission Granted!", Toast.LENGTH_SHORT).show();
                           } else {
                               Toast.makeText(context, "❌ USB Permission Denied", Toast.LENGTH_SHORT).show();
@@ -192,15 +465,28 @@ jobs:
                   root.setPadding(32, 32, 32, 32);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.1 (Direct USB)");
+                  title.setText("SRV Print Bridge v1.2 (Universal)");
                   title.setTextSize(22);
                   title.setTextColor(Color.BLACK);
                   root.addView(title);
 
-                  statusTxt = new TextView(this);
-                  statusTxt.setText("Bridge Active: http://127.0.0.1:8765\nOTG लगाएं और Refresh दबाएं।");
-                  statusTxt.setPadding(0, 12, 0, 20);
-                  root.addView(statusTxt);
+                  TextView sub = new TextView(this);
+                  sub.setText("1) Direct POS Bridge: http://127.0.0.1:8765\n2) Universal System Printer (Chrome, PDF, All Apps)");
+                  sub.setPadding(0, 10, 0, 20);
+                  root.addView(sub);
+
+                  Button btnSysPrint = new Button(this);
+                  btnSysPrint.setText("⚙️ ENABLE UNIVERSAL SYSTEM PRINT");
+                  btnSysPrint.setBackgroundColor(Color.parseColor("#1B5E20"));
+                  btnSysPrint.setTextColor(Color.WHITE);
+                  btnSysPrint.setOnClickListener(v -> {
+                      try {
+                          startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS));
+                      } catch (Exception e) {
+                          Toast.makeText(this, "Settings > Printing में जाकर SRV Print Bridge ON करें", Toast.LENGTH_LONG).show();
+                      }
+                  });
+                  root.addView(btnSysPrint);
 
                   Button btnRefresh = new Button(this);
                   btnRefresh.setText("🔄 REFRESH USB PRINTERS");
@@ -208,7 +494,7 @@ jobs:
                   root.addView(btnRefresh);
 
                   Button btnTest = new Button(this);
-                  btnTest.setText("🖨️ TEST PRINT: RECEIPT (58MM)");
+                  btnTest.setText("🖨️ TEST PRINT: RECEIPT (80MM)");
                   btnTest.setOnClickListener(v -> new Thread(this::sendTestPrint).start());
                   root.addView(btnTest);
 
@@ -259,13 +545,15 @@ jobs:
                       tv.setText("No USB printer detected. Check OTG cable.");
                       tv.setTextColor(Color.RED);
                       deviceListLayout.addView(tv);
-                      selectedDevice = null;
+                      UsbPrinterHelper.preferredDevice = null;
                       return;
                   }
 
                   for (UsbDevice d : devices.values()) {
                       boolean hasPerm = usbManager.hasPermission(d);
-                      if (hasPerm && selectedDevice == null) selectedDevice = d;
+                      if (hasPerm && UsbPrinterHelper.preferredDevice == null) {
+                          UsbPrinterHelper.preferredDevice = d;
+                      }
 
                       TextView info = new TextView(this);
                       String name = d.getProductName() != null ? d.getProductName() : d.getDeviceName();
@@ -276,9 +564,9 @@ jobs:
                       deviceListLayout.addView(info);
 
                       Button btnAllow = new Button(this);
-                      btnAllow.setText(hasPerm ? "✅ Selected (Tap to Re-Select)" : "🔓 ALLOW USB PERMISSION");
+                      btnAllow.setText(hasPerm ? "✅ Selected (Ready for All Apps)" : "🔓 ALLOW USB PERMISSION");
                       btnAllow.setOnClickListener(v -> {
-                          selectedDevice = d;
+                          UsbPrinterHelper.preferredDevice = d;
                           if (usbManager.hasPermission(d)) {
                               Toast.makeText(this, "✅ Printer Ready!", Toast.LENGTH_SHORT).show();
                               refreshUsbDevices();
@@ -290,99 +578,16 @@ jobs:
                   }
               }
 
-              private String writeRawToUsb(byte[] data) {
-                  if (selectedDevice == null) {
-                      HashMap<String, UsbDevice> map = usbManager.getDeviceList();
-                      if (!map.isEmpty()) selectedDevice = map.values().iterator().next();
-                  }
-                  if (selectedDevice == null) return "No USB printer connected";
-                  if (!usbManager.hasPermission(selectedDevice)) {
-                      runOnUiThread(() -> requestUsbPermission(selectedDevice));
-                      return "USB permission not granted. Please tap Allow.";
-                  }
-
-                  UsbInterface targetIntf = null;
-                  UsbEndpoint outEp = null;
-                  for (int i = 0; i < selectedDevice.getInterfaceCount(); i++) {
-                      UsbInterface intf = selectedDevice.getInterface(i);
-                      for (int j = 0; j < intf.getEndpointCount(); j++) {
-                          UsbEndpoint ep = intf.getEndpoint(j);
-                          if (ep.getDirection() == UsbConstants.USB_DIR_OUT &&
-                              ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                              targetIntf = intf;
-                              outEp = ep;
-                              break;
-                          }
-                      }
-                      if (outEp != null) break;
-                  }
-                  if (outEp == null) return "No bulk OUT endpoint found";
-
-                  UsbDeviceConnection conn = usbManager.openDevice(selectedDevice);
-                  if (conn == null) return "Failed to open USB device";
-                  try {
-                      conn.claimInterface(targetIntf, true);
-                      int offset = 0;
-                      int chunk = 4096;
-                      while (offset < data.length) {
-                          int len = Math.min(chunk, data.length - offset);
-                          byte[] slice = new byte[len];
-                          System.arraycopy(data, offset, slice, 0, len);
-                          int sent = conn.bulkTransfer(outEp, slice, len, 5000);
-                          if (sent < 0) return "USB write failed";
-                          offset += len;
-                      }
-                      return "OK";
-                  } finally {
-                      conn.releaseInterface(targetIntf);
-                      conn.close();
-                  }
-              }
-
               private void sendTestPrint() {
-                  String text = "\n   SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.1\n   USB Test Print: OK!\n\n\n\n";
+                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.2 (80mm)\n    Universal Print: READY!\n\n\n\n";
                   ByteArrayOutputStream baos = new ByteArrayOutputStream();
                   try {
                       baos.write(new byte[]{0x1B, 0x40});
                       baos.write(text.getBytes("UTF-8"));
                       baos.write(new byte[]{0x1B, 0x64, 0x04});
                   } catch (Exception ignored) {}
-                  String res = writeRawToUsb(baos.toByteArray());
+                  String res = UsbPrinterHelper.writeRawToUsb(this, baos.toByteArray());
                   runOnUiThread(() -> Toast.makeText(this, "Test Print: " + res, Toast.LENGTH_LONG).show());
-              }
-
-              private byte[] bitmapToEscPos(Bitmap bmp, int targetWidth, int threshold) {
-                  int w = targetWidth;
-                  int h = (int) ((double) bmp.getHeight() * w / bmp.getWidth());
-                  Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
-                  int widthBytes = (w + 7) / 8;
-
-                  ByteArrayOutputStream out = new ByteArrayOutputStream();
-                  out.write(0x1B); out.write(0x40); // Init
-                  out.write(0x1D); out.write(0x76); out.write(0x30); out.write(0x00);
-                  out.write(widthBytes & 0xFF);
-                  out.write((widthBytes >> 8) & 0xFF);
-                  out.write(h & 0xFF);
-                  out.write((h >> 8) & 0xFF);
-
-                  int[] pixels = new int[w * h];
-                  scaled.getPixels(pixels, 0, w, 0, 0, w, h);
-                  for (int y = 0; y < h; y++) {
-                      for (int xByte = 0; xByte < widthBytes; xByte++) {
-                          int b = 0;
-                          for (int bit = 0; bit < 8; bit++) {
-                              int x = xByte * 8 + bit;
-                              if (x < w) {
-                                  int c = pixels[y * w + x];
-                                  int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
-                                  if (gray < threshold) b |= (1 << (7 - bit));
-                              }
-                          }
-                          out.write(b);
-                      }
-                  }
-                  out.write(0x1B); out.write(0x64); out.write(0x04); // Feed 4 lines
-                  return out.toByteArray();
               }
 
               private void startHttpServer() {
@@ -435,14 +640,14 @@ jobs:
                       if (reqLine.contains("/print/receipt")) {
                           JSONObject json = new JSONObject(body);
                           String imgStr = json.getString("image");
-                          int widthPx = json.optInt("widthPx", 384);
+                          int widthPx = json.optInt("widthPx", 576);
                           int threshold = json.optInt("threshold", 165);
                           if (imgStr.contains(",")) imgStr = imgStr.substring(imgStr.indexOf(",") + 1);
                           byte[] imgBytes = Base64.decode(imgStr, Base64.DEFAULT);
                           Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
                           if (bmp != null) {
-                              byte[] escpos = bitmapToEscPos(bmp, widthPx, threshold);
-                              result = writeRawToUsb(escpos);
+                              byte[] escpos = UsbPrinterHelper.bitmapToEscPos(bmp, widthPx, threshold);
+                              result = UsbPrinterHelper.writeRawToUsb(this, escpos);
                           } else {
                               result = "Failed to decode image";
                           }
@@ -471,8 +676,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.1 APK
+      - name: Upload SRV-Print-Bridge v1.2 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.1-APK
+          name: SRV-Print-Bridge-v1.2-APK
           path: app/build/outputs/apk/debug/app-debug.apk
