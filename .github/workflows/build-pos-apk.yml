@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS Android Project
+      - name: Generate SRV POS v1.3 Android Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName "1.2"
+                  versionCode 4
+                  versionName "1.3"
               }
               buildTypes {
                   release {
@@ -113,7 +113,12 @@ jobs:
           import android.content.Context;
           import android.content.pm.PackageManager;
           import android.graphics.Color;
+          import android.media.AudioManager;
+          import android.media.ToneGenerator;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.Vibrator;
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
           import android.print.PrintManager;
@@ -130,30 +135,38 @@ jobs:
           import android.widget.LinearLayout;
           import android.widget.TextView;
           import android.widget.Toast;
+          import com.google.zxing.BarcodeFormat;
           import com.google.zxing.ResultPoint;
-          import com.google.zxing.client.android.BeepManager;
           import com.journeyapps.barcodescanner.BarcodeCallback;
           import com.journeyapps.barcodescanner.BarcodeResult;
           import com.journeyapps.barcodescanner.DecoratedBarcodeView;
+          import com.journeyapps.barcodescanner.DefaultDecoderFactory;
+          import com.journeyapps.barcodescanner.camera.CameraSettings;
           import org.json.JSONObject;
+          import java.util.Collections;
           import java.util.List;
 
           public class MainActivity extends Activity {
               private static final int CAMERA_PERM_REQ = 101;
+              private static final long SCAN_COOLDOWN_MS = 1500;
               private WebView webView;
               private FrameLayout scannerContainer;
               private DecoratedBarcodeView barcodeView;
               private TextView scanStatusTxt;
-              private BeepManager beepManager;
+              private ToneGenerator toneGen;
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
               private boolean isScanning = false;
               private boolean torchOn = false;
+              private boolean useFrontCamera = false;
               private String lastScannedCode = "";
               private long lastScanTime = 0;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  beepManager = new BeepManager(this);
+                  try {
+                      toneGen = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+                  } catch (Exception ignored) {}
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -173,13 +186,16 @@ jobs:
                           ViewGroup.LayoutParams.MATCH_PARENT,
                           ViewGroup.LayoutParams.MATCH_PARENT));
                   barcodeView.setStatusText("");
+                  // Strict lock to CODE_128 only (blocks all UPI QR & random patterns)
+                  barcodeView.getBarcodeView().setDecoderFactory(
+                          new DefaultDecoderFactory(Collections.singletonList(BarcodeFormat.CODE_128)));
                   scannerContainer.addView(barcodeView);
 
                   // Control bar over scanner
                   LinearLayout topBar = new LinearLayout(this);
                   topBar.setOrientation(LinearLayout.HORIZONTAL);
                   topBar.setBackgroundColor(Color.parseColor("#CC1E272E"));
-                  topBar.setPadding(16, 8, 16, 8);
+                  topBar.setPadding(12, 8, 12, 8);
                   topBar.setGravity(Gravity.CENTER_VERTICAL);
                   FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT,
@@ -187,16 +203,26 @@ jobs:
                   topBar.setLayoutParams(barLp);
 
                   scanStatusTxt = new TextView(this);
-                  scanStatusTxt.setText("📷 लगातार स्कैन चालू...");
+                  scanStatusTxt.setText("📷 बैक कैमरा चालू...");
                   scanStatusTxt.setTextColor(Color.WHITE);
-                  scanStatusTxt.setTextSize(15);
+                  scanStatusTxt.setTextSize(14);
                   scanStatusTxt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                   topBar.addView(scanStatusTxt);
+
+                  Button switchCamBtn = new Button(this);
+                  switchCamBtn.setText("🔄");
+                  switchCamBtn.setTextSize(16);
+                  switchCamBtn.setOnClickListener(v -> switchCamera());
+                  topBar.addView(switchCamBtn);
 
                   Button torchBtn = new Button(this);
                   torchBtn.setText("🔦");
                   torchBtn.setTextSize(16);
                   torchBtn.setOnClickListener(v -> {
+                      if (useFrontCamera) {
+                          Toast.makeText(this, "फ्रंट कैमरे में टॉर्च नहीं होती", Toast.LENGTH_SHORT).show();
+                          return;
+                      }
                       torchOn = !torchOn;
                       if (torchOn) barcodeView.setTorchOn();
                       else barcodeView.setTorchOff();
@@ -204,7 +230,7 @@ jobs:
                   topBar.addView(torchBtn);
 
                   Button closeBtn = new Button(this);
-                  closeBtn.setText("✖ बंद");
+                  closeBtn.setText("✖");
                   closeBtn.setBackgroundColor(Color.parseColor("#C0392B"));
                   closeBtn.setTextColor(Color.WHITE);
                   closeBtn.setOnClickListener(v -> stopContinuousScan());
@@ -259,17 +285,28 @@ jobs:
                           String code = result.getText().trim();
                           if (code.isEmpty()) return;
 
-                          long now = System.currentTimeMillis();
-                          // Same item repeat: 1.5 sec gap | Different item: 0.6 sec gap
-                          long minGap = code.equals(lastScannedCode) ? 1500 : 600;
-                          if (now - lastScanTime < minGap) return;
+                          // Strict SRV format check: e.g. SATE186-250-0, -250-0, CLOTH-500
+                          if (!code.matches("^[A-Za-z0-9]*-\\d+(\\.\\d+)?(-\\d+(\\.\\d+)?)?$")) {
+                              return;
+                          }
 
+                          long now = System.currentTimeMillis();
+                          if (now - lastScanTime < SCAN_COOLDOWN_MS) return;
+
+                          boolean isRepeat = code.equals(lastScannedCode);
                           lastScannedCode = code;
                           lastScanTime = now;
-                          beepManager.playBeepSoundAndVibrate();
+
+                          playScanBeep(isRepeat);
 
                           runOnUiThread(() -> {
-                              scanStatusTxt.setText("✅ स्कैन: " + code);
+                              if (isRepeat) {
+                                  scanStatusTxt.setText("🔁 रिपीट: " + code);
+                                  scanStatusTxt.setTextColor(Color.parseColor("#F1C40F"));
+                              } else {
+                                  scanStatusTxt.setText("✅ स्कैन: " + code);
+                                  scanStatusTxt.setTextColor(Color.parseColor("#2ECC71"));
+                              }
                               String quoted = JSONObject.quote(code);
                               webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + "); }", null);
                           });
@@ -278,6 +315,49 @@ jobs:
                       @Override
                       public void possibleResultPoints(List<ResultPoint> resultPoints) {}
                   });
+              }
+
+              private void playScanBeep(boolean isRepeat) {
+                  try {
+                      Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                      if (vib != null && vib.hasVibrator()) {
+                          vib.vibrate(isRepeat ? 140 : 60);
+                      }
+                  } catch (Exception ignored) {}
+
+                  try {
+                      if (toneGen == null) {
+                          toneGen = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+                      }
+                      if (isRepeat) {
+                          // Distinct double-beep for repeat item
+                          toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180);
+                          mainHandler.postDelayed(() -> {
+                              try {
+                                  if (toneGen != null) toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180);
+                              } catch (Exception ignored) {}
+                          }, 220);
+                      } else {
+                          // Crisp single beep for new item
+                          toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 130);
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void switchCamera() {
+                  if (!isScanning) return;
+                  barcodeView.pause();
+                  if (torchOn) {
+                      torchOn = false;
+                      barcodeView.setTorchOff();
+                  }
+                  useFrontCamera = !useFrontCamera;
+                  CameraSettings settings = barcodeView.getBarcodeView().getCameraSettings();
+                  settings.setRequestedCameraId(useFrontCamera ? 1 : 0);
+                  barcodeView.getBarcodeView().setCameraSettings(settings);
+                  barcodeView.resume();
+                  scanStatusTxt.setTextColor(Color.WHITE);
+                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू..." : "📷 बैक कैमरा चालू...");
               }
 
               private void checkPermAndStartScan() {
@@ -292,7 +372,11 @@ jobs:
                   isScanning = true;
                   lastScannedCode = "";
                   lastScanTime = 0;
-                  scanStatusTxt.setText("📷 लगातार स्कैन चालू...");
+                  CameraSettings settings = barcodeView.getBarcodeView().getCameraSettings();
+                  settings.setRequestedCameraId(useFrontCamera ? 1 : 0);
+                  barcodeView.getBarcodeView().setCameraSettings(settings);
+                  scanStatusTxt.setTextColor(Color.WHITE);
+                  scanStatusTxt.setText(useFrontCamera ? "🤳 फ्रंट कैमरा चालू..." : "📷 बैक कैमरा चालू...");
                   scannerContainer.setVisibility(View.VISIBLE);
                   barcodeView.resume();
               }
@@ -328,6 +412,15 @@ jobs:
               protected void onPause() {
                   super.onPause();
                   if (isScanning) barcodeView.pause();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  if (toneGen != null) {
+                      try { toneGen.release(); } catch (Exception ignored) {}
+                      toneGen = null;
+                  }
               }
 
               @Override
@@ -622,10 +715,10 @@ jobs:
                   let currentPreviewUrl = '';
 
                   if(!localStorage.getItem('billCounter')) { localStorage.setItem('billCounter', '1000'); }
-                  if(!localStorage.getItem('srvPaperWidth')) { localStorage.setItem('srvPaperWidth', '384'); }
+                  if(!localStorage.getItem('srvPaperWidth')) { localStorage.setItem('srvPaperWidth', '576'); }
 
                   window.onload = function() {
-                      document.getElementById('paperWidthSel').value = localStorage.getItem('srvPaperWidth') || '384';
+                      document.getElementById('paperWidthSel').value = localStorage.getItem('srvPaperWidth') || '576';
                       setTimeout(() => document.getElementById('rate').focus(), 100);
                       loadKhataData();
                   };
@@ -698,10 +791,10 @@ jobs:
                       if(val.includes('-')) {
                           let parts = val.split('-');
                           if(parts.length >= 2) {
-                              let name = parts[0];
+                              let name = parts[0].trim() === "" ? "CLOTH" : parts[0].trim();
                               let rate = parseFloat(parts[1]);
                               let disc = parseFloat(parts[2]) || 0;
-                              addItemToBill(name, rate, 1, disc);
+                              if(!isNaN(rate)) { addItemToBill(name, rate, 1, disc); }
                           }
                       } else {
                           let foundItem = khataDB.stock.find(i => i.code === val || i.name.toUpperCase() === val.toUpperCase());
@@ -928,7 +1021,7 @@ jobs:
 
                   function openPreviewModal(job) {
                       pendingJob = job;
-                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 384;
+                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
                       currentPreviewUrl = renderJobToCanvas(job, widthPx);
                       document.getElementById('previewImg').src = currentPreviewUrl;
                       document.getElementById('printBillArea').innerHTML = buildFallbackHtml(job);
@@ -1028,7 +1121,7 @@ jobs:
                       st.style.color = '#856404';
                       st.innerText = 'SRV Print Bridge से जुड़ रहा है...';
 
-                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 384;
+                      const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
                       try {
                           const resp = await fetch('http://127.0.0.1:8765/print/receipt', {
                               method: 'POST',
@@ -1185,8 +1278,8 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS APK
+      - name: Upload SRV-POS v1.3 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-APK
+          name: SRV-POS-v1.3-APK
           path: app/build/outputs/apk/debug/app-debug.apk
