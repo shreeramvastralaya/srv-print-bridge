@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v1.4 Android Project
+      - name: Generate SRV POS v1.5 Android Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 5
-                  versionName "1.4"
+                  versionCode 6
+                  versionName "1.5"
               }
               buildTypes {
                   release {
@@ -465,12 +465,41 @@ jobs:
                   body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
 
                   .udhar-strip {
-                      background: #f39c12; padding: 10px;
-                      display: flex; align-items: center; gap: 10px;
+                      background: #f39c12; padding: 8px 10px;
+                      display: flex; flex-direction: column; gap: 8px;
                       border-bottom: 2px solid #d35400;
                   }
+                  .udhar-top-row {
+                      display: flex; align-items: center; gap: 10px; width: 100%;
+                  }
                   .udhar-strip label { font-weight: bold; color: black; font-size: 18px; cursor: pointer; }
-                  #udharInputs { display:none; flex:1; gap:5px; }
+                  #udharSummaryPill {
+                      display: none; flex: 1; background: #fff8e1; border: 2px solid #b9770e;
+                      border-radius: 6px; padding: 5px 10px; font-size: 14px; font-weight: bold;
+                      color: #1e272e; align-items: center; justify-content: space-between; gap: 6px;
+                  }
+                  #udharInputs {
+                      display: none; flex-direction: column; gap: 8px; width: 100%;
+                      background: #fffbeb; padding: 10px; border-radius: 8px;
+                      border: 2px solid #b9770e; box-shadow: 0 3px 8px rgba(0,0,0,0.15);
+                  }
+                  #udharInputs input {
+                      height: 44px; font-size: 17px; text-align: left; padding: 0 10px;
+                      border: 2px solid #d35400; border-radius: 6px;
+                  }
+                  .udhar-btn-row { display: flex; gap: 8px; }
+                  .btn-udhar-done {
+                      flex: 2; height: 42px; background: #27ae60; color: white; border: none;
+                      border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer;
+                  }
+                  .btn-udhar-clear {
+                      flex: 1; height: 42px; background: #c0392b; color: white; border: none;
+                      border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer;
+                  }
+                  .btn-udhar-edit {
+                      background: #2c3e50; color: white; border: none; border-radius: 4px;
+                      padding: 4px 10px; font-size: 13px; font-weight: bold; cursor: pointer; flex-shrink: 0;
+                  }
 
                   .input-panel { background: #2c3e50; padding: 10px; color: white; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
                   .row { display: flex; gap: 5px; margin-bottom: 5px; }
@@ -586,7 +615,7 @@ jobs:
                       .input-panel, .numpad-panel, .footer-fixed, .screen-table, #screenTotalDiv, #historyModal, #savedOverlay, .udhar-strip, #previewModal { display: none !important; }
                       body { background: white; margin: 0; padding: 0; font-family: monospace; }
                       .bill-panel { width: 100%; padding: 0; margin: 0; box-shadow: none; }
-                      #printBillArea { display: block !important; width: 100%; padding: 0 2px; }
+                      #printBillArea { display: block !important; width: 100%; padding: 0 2px 22mm 2px; }
                       .print-header { text-align: center; border-bottom: 3px dashed #000; padding-bottom: 5px; margin-bottom: 10px; }
                       .print-header h1 { font-size: 32px; font-weight: 900; margin: 0; text-transform: uppercase; line-height: 1.1; }
                       .print-header p { font-size: 18px; font-weight: bold; margin: 5px 0; }
@@ -599,7 +628,7 @@ jobs:
                       .row-net { border-top: 4px dashed black; border-bottom: 4px dashed black; padding: 10px 0; margin-top: 10px; text-align: center; }
                       .lbl-net { font-size: 32px; font-weight: 900; text-transform: uppercase; display: block; letter-spacing: 2px; }
                       .val-net { font-size: 75px; font-weight: 900; display: block; line-height: 1; margin-top: 5px; }
-                      .footer-note { font-size: 16px; font-weight: bold; text-align: center; margin-top: 20px; display: block !important; }
+                      .footer-note { font-size: 16px; font-weight: bold; text-align: center; margin-top: 20px; padding-bottom: 20mm; display: block !important; }
                       .report-line { font-size: 18px; font-weight: bold; border-bottom: 1px dotted #999; padding: 5px 0; text-align: center; }
                   }
               </style>
@@ -610,11 +639,24 @@ jobs:
               <datalist id="khataStock"></datalist>
 
               <div class="udhar-strip">
-                  <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:25px; height:25px;">
-                  <label for="chkUdhar">UDHAR (Khata Link)</label>
+                  <div class="udhar-top-row">
+                      <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:25px; height:25px; flex-shrink:0;">
+                      <label for="chkUdhar" style="white-space:nowrap;">UDHAR (Khata Link)</label>
+                      <div id="udharSummaryPill">
+                          <span id="udharSummaryText" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+                          <button type="button" class="btn-udhar-edit" onclick="expandUdharFolder()">✏️ बदलें</button>
+                      </div>
+                  </div>
                   <div id="udharInputs">
-                      <input list="khataCustomers" id="custName" placeholder="Customer Name" style="height:40px; font-size:16px;">
-                      <input type="number" id="custMob" placeholder="Mobile" style="height:40px; width:120px; font-size:16px;">
+                      <input list="khataCustomers" id="custName" placeholder="Customer Name (कस्टमर का नाम)" oninput="onCustNameAutoFill()">
+                      <div style="display:flex; gap:6px;">
+                          <input type="tel" id="custMob" placeholder="Mobile No. (मोबाइल)" style="flex:1;">
+                          <input type="text" id="custAddr" placeholder="Address / गाँव (पता)" style="flex:1.2;">
+                      </div>
+                      <div class="udhar-btn-row">
+                          <button type="button" class="btn-udhar-done" onclick="collapseUdharFolder()">✔ सेव व हाइड करें (बिल देखें)</button>
+                          <button type="button" class="btn-udhar-clear" onclick="clearUdharDetails()">✖ साफ़ करें</button>
+                      </div>
                   </div>
               </div>
 
@@ -722,7 +764,7 @@ jobs:
                   let billData = [];
                   let activeField = 'rate';
                   let typingTimer;
-                  let khataDB = { entries: [], stock: [], contacts: {} };
+                  let khataDB = { entries: [], stock: [], contacts: {}, addresses: {} };
                   let pendingJob = null;
                   let currentPreviewUrl = '';
 
@@ -771,6 +813,7 @@ jobs:
                           if(!khataDB.entries) khataDB.entries = [];
                           if(!khataDB.stock) khataDB.stock = [];
                           if(!khataDB.contacts) khataDB.contacts = {};
+                          if(!khataDB.addresses) khataDB.addresses = {};
                       }
                       let cList = document.getElementById('khataCustomers'); cList.innerHTML = '';
                       [...new Set(khataDB.entries.map(e => e.name))].sort().forEach(n => {
@@ -874,8 +917,54 @@ jobs:
 
                   function toggleUdhar() {
                       let u = document.getElementById('chkUdhar').checked;
-                      document.getElementById('udharInputs').style.display = u ? 'flex' : 'none';
-                      if(u) document.getElementById('custName').focus(); else document.getElementById('rate').focus();
+                      if (u) {
+                          expandUdharFolder();
+                      } else {
+                          document.getElementById('udharInputs').style.display = 'none';
+                          document.getElementById('udharSummaryPill').style.display = 'none';
+                          document.getElementById('rate').focus();
+                      }
+                  }
+
+                  function expandUdharFolder() {
+                      document.getElementById('udharSummaryPill').style.display = 'none';
+                      document.getElementById('udharInputs').style.display = 'flex';
+                      setTimeout(() => document.getElementById('custName').focus(), 60);
+                  }
+
+                  function collapseUdharFolder() {
+                      let cName = document.getElementById('custName').value.trim();
+                      if (!cName) {
+                          alert('कृपया कस्टमर का नाम डालें');
+                          document.getElementById('custName').focus();
+                          return;
+                      }
+                      let cMob = document.getElementById('custMob').value.trim();
+                      let cAddr = document.getElementById('custAddr').value.trim();
+                      let info = '👤 ' + cName + (cMob ? ' | ' + cMob : '') + (cAddr ? ' (' + cAddr + ')' : '');
+                      document.getElementById('udharSummaryText').innerText = info;
+                      document.getElementById('udharInputs').style.display = 'none';
+                      document.getElementById('udharSummaryPill').style.display = 'flex';
+                      if (document.activeElement) document.activeElement.blur();
+                      setTimeout(() => { document.getElementById('rate').focus(); }, 80);
+                  }
+
+                  function clearUdharDetails() {
+                      document.getElementById('custName').value = '';
+                      document.getElementById('custMob').value = '';
+                      document.getElementById('custAddr').value = '';
+                      document.getElementById('custName').focus();
+                  }
+
+                  function onCustNameAutoFill() {
+                      let cName = document.getElementById('custName').value.trim();
+                      if (!cName) return;
+                      if (khataDB.contacts && khataDB.contacts[cName]) {
+                          document.getElementById('custMob').value = khataDB.contacts[cName];
+                      }
+                      if (khataDB.addresses && khataDB.addresses[cName]) {
+                          document.getElementById('custAddr').value = khataDB.addresses[cName];
+                      }
                   }
 
                   function resetPrintButton() {
@@ -950,7 +1039,9 @@ jobs:
                           addLine(true, 3);
                           addText('Bill No: ' + job.billNo, 20, true, 2);
                           addText(job.dateTime, 17, true, 2);
-                          addText('Bill To: ' + job.cName, 20, true, 4);
+                          addText('Bill To: ' + job.cName, 20, true, 2);
+                          if (job.cMob) addText('Mob: ' + job.cMob, 17, true, 2);
+                          if (job.cAddr) addText('Addr: ' + job.cAddr, 16, false, 4);
                           if (job.isDuplicate) addText('(DUPLICATE)', 20, true, 2);
                           addLine(true, 3);
 
@@ -975,9 +1066,11 @@ jobs:
                           addText(job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***', 18, true, 16);
                       }
 
+                      // +20mm extra bottom feed buffer (~160px @ 203 DPI) so auto-cutter never clips bottom text
+                      const extraCutFeedPx = Math.round(160 * scale);
                       const canvas = document.createElement('canvas');
                       canvas.width = widthPx;
-                      canvas.height = y + Math.round(20 * scale);
+                      canvas.height = y + Math.round(20 * scale) + extraCutFeedPx;
                       const ctx = canvas.getContext('2d');
                       ctx.fillStyle = '#FFFFFF';
                       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1009,7 +1102,8 @@ jobs:
                               <div style="border-bottom: 2px dashed #000; margin-bottom:5px;"></div>${rows}
                               <div style="border-bottom: 2px dashed #000; margin:5px 0;"></div>
                               <div style="text-align:center; font-size:35px; font-weight:900;">TOTAL: ₹${Math.round(job.totalSale)}</div>
-                              <div style="text-align:center; margin-top:10px; font-size:14px;">Total Bills: ${job.records.length}</div>`;
+                              <div style="text-align:center; margin-top:10px; font-size:14px;">Total Bills: ${job.records.length}</div>
+                              <div style="height:20mm;"></div>`;
                       }
                       let gross = 0, disc = 0;
                       let itemsHtml = '';
@@ -1021,7 +1115,7 @@ jobs:
                           itemsHtml += `<div class="item-block"><span class="p-name">${item.name}</span><span class="p-calc">${math}</span></div>`;
                       });
                       return `<div class="print-header"><h1>Shri Ram Vastralaya</h1><p>Bus Stand, Kurai (M.P.)</p></div>
-                          <div class="bill-meta"><div>Bill No: ${job.billNo}</div><div>${job.dateTime}</div><div>Bill To: <b>${job.cName}</b></div></div>
+                          <div class="bill-meta"><div>Bill No: ${job.billNo}</div><div>${job.dateTime}</div><div>Bill To: <b>${job.cName}</b></div>${job.cMob ? '<div>Mob: ' + job.cMob + '</div>' : ''}${job.cAddr ? '<div>Addr: ' + job.cAddr + '</div>' : ''}</div>
                           ${job.isDuplicate ? '<div style="text-align:center;font-weight:bold;">(DUPLICATE)</div>' : ''}
                           <div style="width:100%;">${itemsHtml}</div>
                           <div class="total-section">
@@ -1074,9 +1168,13 @@ jobs:
                       if(billData.length === 0) return alert('Bill Empty');
                       let u = document.getElementById('chkUdhar').checked;
                       let cName = u ? document.getElementById('custName').value.trim() : "CASH";
-                      let cMob = document.getElementById('custMob').value.trim();
+                      let cMob = u ? document.getElementById('custMob').value.trim() : "";
+                      let cAddr = u ? document.getElementById('custAddr').value.trim() : "";
                       let net = parseFloat(document.getElementById('scrNet').innerText.replace('₹',''));
-                      if(u && !cName) return alert('Enter Customer Name');
+                      if(u && !cName) {
+                          expandUdharFolder();
+                          return alert('Enter Customer Name');
+                      }
 
                       let billNo = parseInt(localStorage.getItem('billCounter'));
                       openPreviewModal({
@@ -1085,6 +1183,7 @@ jobs:
                           dateTime: new Date().toLocaleString(),
                           cName: cName,
                           cMob: cMob,
+                          cAddr: cAddr,
                           net: net,
                           items: JSON.parse(JSON.stringify(billData)),
                           isDuplicate: false,
@@ -1100,11 +1199,14 @@ jobs:
                           if(!khataDB.entries) khataDB.entries = [];
                           if(!khataDB.stock) khataDB.stock = [];
                           if(!khataDB.contacts) khataDB.contacts = {};
+                          if(!khataDB.addresses) khataDB.addresses = {};
                       }
                       if(job.cMob) khataDB.contacts[job.cName] = job.cMob;
+                      if(job.cAddr) khataDB.addresses[job.cName] = job.cAddr;
+                      let descTxt = "POS Bill" + (job.cAddr ? " (" + job.cAddr + ")" : "");
                       khataDB.entries.push({
                           id: Date.now(), date: new Date().toISOString().split('T')[0],
-                          type: 'JAVAK', name: job.cName, amount: job.net, desc: "POS Bill"
+                          type: 'JAVAK', name: job.cName, amount: job.net, desc: descTxt
                       });
                       localStorage.setItem('srbThermalKhata', JSON.stringify(khataDB));
 
@@ -1114,7 +1216,8 @@ jobs:
                           id: Date.now(), billNo: job.billNo,
                           date: new Date().toLocaleDateString('en-GB'),
                           time: new Date().toLocaleTimeString(),
-                          name: job.cName, amt: job.net, items: job.items
+                          name: job.cName, mob: job.cMob || '', addr: job.cAddr || '',
+                          amt: job.net, items: job.items
                       });
                       localStorage.setItem('posHistory', JSON.stringify(hist));
                       job.alreadySaved = true;
@@ -1139,7 +1242,7 @@ jobs:
                           const resp = await fetch('http://127.0.0.1:8765/print/receipt', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ image: currentPreviewUrl, widthPx: widthPx, threshold: 165 })
+                              body: JSON.stringify({ image: currentPreviewUrl, widthPx: widthPx, threshold: 165, cut: true, extraFeedMm: 20 })
                           });
                           const data = await resp.json();
                           if (resp.ok && data.result === 'OK') {
@@ -1258,6 +1361,8 @@ jobs:
                           billNo: r.billNo,
                           dateTime: r.date + ' ' + (r.time || ''),
                           cName: r.name,
+                          cMob: r.mob || '',
+                          cAddr: r.addr || '',
                           net: r.amt,
                           items: r.items,
                           isDuplicate: true
@@ -1291,8 +1396,9 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS v1.4 APK
+      - name: Upload SRV-POS v1.5 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v1.4-APK
+          name: SRV-POS-v1.5-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
