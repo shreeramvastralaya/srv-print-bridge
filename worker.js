@@ -31,7 +31,7 @@ export default {
             const msg = document.getElementById('msg');
             msg.innerText = "Sending...";
             const target = mode === 'cloud'
-              ? 'https://srv-bridge.g-mittal44.workers.dev/send'
+              ? '/send'
               : 'http://192.168.43.1:8765/print';
             try {
               const res = await fetch(target, {
