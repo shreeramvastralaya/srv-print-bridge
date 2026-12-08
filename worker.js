@@ -1,7 +1,5 @@
-let printQueue = [];
-
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
@@ -54,31 +52,39 @@ export default {
       return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
 
-    if (url.pathname === "/status" && request.method === "GET") {
-      return new Response(JSON.stringify({ pendingJobs: printQueue.length, jobs: printQueue }), {
-        headers: { "Content-Type": "application/json", ...corsHeaders }
-      });
-    }
-
     const secret = request.headers.get("X-SRV-KEY");
     if (secret !== "SRV_KURAI_2026") {
       return new Response("Unauthorized", { status: 401, headers: corsHeaders });
     }
 
+    const cache = caches.default;
+    const queueKey = new Request("https://srv-queue.internal/latest-job");
+
     if (url.pathname === "/send" && request.method === "POST") {
       const job = await request.json();
       job.timestamp = Date.now();
-      printQueue.push(job);
-      printQueue = printQueue.filter(j => Date.now() - j.timestamp < 600000);
+      const cacheResp = new Response(JSON.stringify(job), {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        }
+      });
+      await cache.put(queueKey, cacheResp);
       return new Response(JSON.stringify({ ok: true, jobId: job.jobId }), {
         headers: { "Content-Type": "application/json", ...corsHeaders }
       });
     }
 
     if (url.pathname === "/fetch" && request.method === "GET") {
-      const jobs = [...printQueue];
-      printQueue = [];
-      return new Response(JSON.stringify({ jobs }), {
+      const cached = await cache.match(queueKey);
+      if (cached) {
+        const job = await cached.json();
+        await cache.delete(queueKey);
+        return new Response(JSON.stringify({ jobs: [job] }), {
+          headers: { "Content-Type": "application/json", ...corsHeaders }
+        });
+      }
+      return new Response(JSON.stringify({ jobs: [] }), {
         headers: { "Content-Type": "application/json", ...corsHeaders }
       });
     }
