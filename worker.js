@@ -54,6 +54,12 @@ export default {
       return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
 
+    if (url.pathname === "/status" && request.method === "GET") {
+      return new Response(JSON.stringify({ pendingJobs: printQueue.length, jobs: printQueue }), {
+        headers: { "Content-Type": "application/json", ...corsHeaders }
+      });
+    }
+
     const secret = request.headers.get("X-SRV-KEY");
     if (secret !== "SRV_KURAI_2026") {
       return new Response("Unauthorized", { status: 401, headers: corsHeaders });
