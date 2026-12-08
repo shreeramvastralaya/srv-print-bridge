@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v1.8 Android Project
+      - name: Generate SRV POS v1.9 Android Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 9
-                  versionName "1.8"
+                  versionCode 10
+                  versionName "1.9"
               }
               buildTypes {
                   release {
@@ -547,42 +547,65 @@ jobs:
 
                       if (!hasWakeWord) continue;
 
-                      // 1. OPEN CAMERA / SCANNER
-                      if ((s.contains("open") || s.contains("start") || s.contains("chalu") || s.contains("khol") || s.contains("चालू") || s.contains("खोल")) &&
-                          (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन"))) {
+                      // --- 1. UNIVERSAL CLOSE (ACTS LIKE CROSS 'X' BUTTON — CHECKED FIRST!) ---
+                      boolean hasCloseWord = s.contains("close") || s.contains("clothes") || s.contains("klose") ||
+                                             s.contains("stop") || s.contains("band") || s.contains("बंद") ||
+                                             s.contains("क्लोज") || s.contains("काटो");
+
+                      if (hasCloseWord) {
+                          lastVoiceActionTime = now;
+                          // Specific target: Camera
+                          if (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन")) {
+                              if (isScanning) {
+                                  stopContinuousScan();
+                                  speakOut("कैमरा बंद");
+                              }
+                              return;
+                          }
+                          // Specific target: Preview
+                          if (s.contains("preview") || s.contains("प्रीव्यू")) {
+                              webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLOSE_PREVIEW'); }", null);
+                              return;
+                          }
+                          // Specific target: Records / History
+                          if (s.contains("record") || s.contains("history") || s.contains("रिकॉर्ड") || s.contains("हिस्ट्री")) {
+                              webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLOSE_RECORDS'); }", null);
+                              return;
+                          }
+                          // Universal "SRV CLOSE": Closes topmost active popup/modal first, else camera
+                          webView.evaluateJavascript(
+                              "(function(){ if(typeof closeTopMostOverlay==='function'){ return closeTopMostOverlay(); } return 'NONE'; })()",
+                              val -> {
+                                  if (val != null && val.contains("NONE")) {
+                                      runOnUiThread(() -> {
+                                          if (isScanning) {
+                                              stopContinuousScan();
+                                              speakOut("कैमरा बंद");
+                                          }
+                                      });
+                                  }
+                              }
+                          );
+                          return;
+                      }
+
+                      // --- 2. OPEN CAMERA / SCANNER ---
+                      if (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन")) {
                           lastVoiceActionTime = now;
                           if (!isScanning) checkPermAndStartScan();
                           speakOut("कैमरा चालू");
                           return;
                       }
 
-                      // 2. CLOSE CAMERA / SCANNER
-                      if ((s.contains("close") || s.contains("stop") || s.contains("band") || s.contains("बंद")) &&
-                          (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन"))) {
-                          lastVoiceActionTime = now;
-                          if (isScanning) stopContinuousScan();
-                          speakOut("कैमरा बंद");
-                          return;
-                      }
-
-                      // 3. OPEN PREVIEW
-                      if ((s.contains("open") || s.contains("show") || s.contains("dikhao") || s.contains("khol") || s.contains("दिखाओ") || s.contains("खोल")) &&
-                          (s.contains("preview") || s.contains("प्रीव्यू") || s.contains("बिल"))) {
+                      // --- 3. OPEN PREVIEW ---
+                      if (s.contains("preview") || s.contains("प्रीव्यू") || s.contains("दिखाओ") || s.contains("show")) {
                           lastVoiceActionTime = now;
                           if (isScanning) stopContinuousScan();
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('OPEN_PREVIEW'); }", null);
                           return;
                       }
 
-                      // 4. CLOSE PREVIEW
-                      if ((s.contains("close") || s.contains("cancel") || s.contains("band") || s.contains("बंद") || s.contains("हटाओ")) &&
-                          (s.contains("preview") || s.contains("प्रीव्यू"))) {
-                          lastVoiceActionTime = now;
-                          webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLOSE_PREVIEW'); }", null);
-                          return;
-                      }
-
-                      // 5. REMOVE / DELETE ITEM
+                      // --- 4. REMOVE / DELETE LAST ITEM ---
                       if (s.contains("item") || s.contains("आइटम") || s.contains("हटाओ") || s.contains("hatao") ||
                           s.contains("delete") || s.contains("remove") || s.contains("डिलीट") || s.contains("cancel") || s.contains("कैंसिल")) {
                           lastVoiceActionTime = now;
@@ -590,42 +613,26 @@ jobs:
                           return;
                       }
 
-                      // 6. CLEAR / NEW BILL
+                      // --- 5. CLEAR / NEW BILL ---
                       if (s.contains("clear") || s.contains("new") || s.contains("saaf") || s.contains("naya") || s.contains("साफ़") || s.contains("नया")) {
                           lastVoiceActionTime = now;
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLEAR'); }", null);
                           return;
                       }
 
-                      // 7. RECORDS / HISTORY
+                      // --- 6. RECORDS / HISTORY ---
                       if (s.contains("record") || s.contains("history") || s.contains("रिकॉर्ड") || s.contains("हिस्ट्री")) {
                           lastVoiceActionTime = now;
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('RECORDS'); }", null);
                           return;
                       }
 
-                      // 8. DIRECT PRINT BILL
+                      // --- 7. DIRECT PRINT BILL ---
                       if (s.contains("print") || s.contains("okay") || s.contains("ok") ||
                           s.contains("प्रिंट") || s.contains("ओके") || s.contains("निकालो") || s.contains("बिल")) {
                           lastVoiceActionTime = now;
                           if (isScanning) stopContinuousScan();
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('PRINT'); }", null);
-                          return;
-                      }
-
-                      // 9. STANDALONE "SRV SCAN" / "SRV CAMERA"
-                      if (s.contains("scan") || s.contains("camera") || s.contains("स्कैन") || s.contains("कैमरा")) {
-                          lastVoiceActionTime = now;
-                          if (!isScanning) checkPermAndStartScan();
-                          speakOut("कैमरा चालू");
-                          return;
-                      }
-
-                      // 10. STANDALONE "SRV PREVIEW"
-                      if (s.contains("preview") || s.contains("प्रीव्यू")) {
-                          lastVoiceActionTime = now;
-                          if (isScanning) stopContinuousScan();
-                          webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('OPEN_PREVIEW'); }", null);
                           return;
                       }
                   }
@@ -1111,6 +1118,30 @@ jobs:
                       }
                   }
 
+                  function closeTopMostOverlay() {
+                      if (document.getElementById('previewModal').style.display === 'flex') {
+                          closePreview();
+                          speakHindi('प्रीव्यू बंद');
+                          return 'PREVIEW';
+                      }
+                      if (document.getElementById('historyDetailView').style.display === 'block') {
+                          document.getElementById('historyDetailView').style.display = 'none';
+                          speakHindi('डिटेल बंद');
+                          return 'DETAIL';
+                      }
+                      if (document.getElementById('historyModal').style.display === 'block') {
+                          document.getElementById('historyModal').style.display = 'none';
+                          speakHindi('रिकॉर्ड्स बंद');
+                          return 'RECORDS';
+                      }
+                      if (document.getElementById('udharInputs').style.display === 'flex') {
+                          document.getElementById('udharInputs').style.display = 'none';
+                          speakHindi('खाता बॉक्स बंद');
+                          return 'UDHAR';
+                      }
+                      return 'NONE';
+                  }
+
                   function onVoiceCommand(cmd) {
                       if (cmd === 'OPEN_PREVIEW') {
                           if (billData.length === 0) {
@@ -1120,8 +1151,13 @@ jobs:
                           openBillPreview();
                           speakHindi('प्रीव्यू खुल गया');
                       } else if (cmd === 'CLOSE_PREVIEW') {
-                          closePreview();
-                          speakHindi('प्रीव्यू बंद');
+                          if (document.getElementById('previewModal').style.display === 'flex') {
+                              closePreview();
+                              speakHindi('प्रीव्यू बंद');
+                          }
+                      } else if (cmd === 'CLOSE_RECORDS') {
+                          document.getElementById('historyModal').style.display = 'none';
+                          speakHindi('रिकॉर्ड्स बंद');
                       } else if (cmd === 'RECORDS') {
                           toggleHistory();
                           speakHindi('रिकॉर्ड्स खुल गए');
@@ -1790,8 +1826,8 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS v1.8 APK
+      - name: Upload SRV-POS v1.9 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v1.8-APK
+          name: SRV-POS-v1.9-APK
           path: app/build/outputs/apk/debug/app-debug.apk
