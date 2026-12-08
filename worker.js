@@ -30,7 +30,7 @@ export default {
             msg.innerText = "Sending...";
             const target = mode === 'cloud'
               ? '/send'
-              : 'http://192.168.43.1:8765/print';
+              : 'http://10.107.113.89:8765/print';
             try {
               const res = await fetch(target, {
                 method: 'POST',
