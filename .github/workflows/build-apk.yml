@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.4 Universal Project
+      - name: Generate SRV Print Bridge v1.5 Hybrid Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
           mkdir -p app/src/main/res/xml
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 5
-                  versionName "1.4"
+                  versionCode 6
+                  versionName "1.5"
               }
               buildTypes {
                   release {
@@ -95,7 +95,14 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
               <application
                   android:label="SRV Print Bridge"
                   android:allowBackup="true"
@@ -118,6 +125,12 @@ jobs:
                   </activity>
 
                   <service
+                      android:name=".BridgeBackgroundService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+
+                  <service
                       android:name=".SrvPrintService"
                       android:label="SRV Thermal Printer"
                       android:permission="android.permission.BIND_PRINT_SERVICE"
@@ -137,7 +150,9 @@ jobs:
           package com.srv.bridge;
 
           import android.content.Context;
+          import android.content.SharedPreferences;
           import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.graphics.Color;
           import android.hardware.usb.UsbConstants;
           import android.hardware.usb.UsbDevice;
@@ -145,30 +160,85 @@ jobs:
           import android.hardware.usb.UsbEndpoint;
           import android.hardware.usb.UsbInterface;
           import android.hardware.usb.UsbManager;
+          import android.util.Base64;
+          import org.json.JSONObject;
           import java.io.ByteArrayOutputStream;
           import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.Set;
 
           public class UsbPrinterHelper {
-              public static UsbDevice preferredDevice = null;
+              private static final String PREFS = "srv_bridge_prefs";
+              private static final Set<String> processedJobs = new HashSet<>();
 
-              public static UsbDevice getTargetDevice(Context ctx) {
-                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
-                  if (preferredDevice != null && mgr.getDeviceList().containsValue(preferredDevice)) {
-                      return preferredDevice;
-                  }
-                  HashMap<String, UsbDevice> map = mgr.getDeviceList();
-                  if (map != null && !map.isEmpty()) {
-                      preferredDevice = map.values().iterator().next();
-                      return preferredDevice;
-                  }
-                  return null;
+              public static void setPrinterRole(Context ctx, String role, UsbDevice device) {
+                  SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                  String key = device.getVendorId() + ":" + device.getProductId();
+                  sp.edit().putString("role_" + role, key).apply();
               }
 
-              public static String writeRawToUsb(Context ctx, byte[] data) {
+              public static String getSavedRoleKey(Context ctx, String role) {
+                  return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("role_" + role, "");
+              }
+
+              public static UsbDevice getDeviceForRole(Context ctx, String role) {
                   UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
-                  UsbDevice device = getTargetDevice(ctx);
+                  HashMap<String, UsbDevice> map = mgr.getDeviceList();
+                  if (map == null || map.isEmpty()) return null;
+
+                  String targetKey = getSavedRoleKey(ctx, role);
+                  if (!targetKey.isEmpty()) {
+                      for (UsbDevice d : map.values()) {
+                          String k = d.getVendorId() + ":" + d.getProductId();
+                          if (k.equals(targetKey)) return d;
+                      }
+                  }
+                  return map.values().iterator().next();
+              }
+
+              public static synchronized String processPrintPayload(Context ctx, String body) {
+                  try {
+                      JSONObject json = new JSONObject(body);
+                      String jobId = json.optString("jobId", "");
+                      if (!jobId.isEmpty()) {
+                          if (processedJobs.contains(jobId)) return "Duplicate skipped";
+                          processedJobs.add(jobId);
+                          if (processedJobs.size() > 200) processedJobs.clear();
+                      }
+
+                      String role = json.optString("printer", "receipt");
+                      if (json.has("rawBase64")) {
+                          byte[] raw = Base64.decode(json.getString("rawBase64"), Base64.DEFAULT);
+                          return writeRawToUsb(ctx, role, raw);
+                      } else if (json.has("image")) {
+                          String imgStr = json.getString("image");
+                          int widthPx = json.optInt("widthPx", 576);
+                          int threshold = json.optInt("threshold", 165);
+                          if (imgStr.contains(",")) imgStr = imgStr.substring(imgStr.indexOf(",") + 1);
+                          byte[] imgBytes = Base64.decode(imgStr, Base64.DEFAULT);
+                          Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+                          if (bmp == null) return "Failed to decode image";
+                          byte[] escpos = bitmapToEscPos(bmp, widthPx, threshold);
+                          bmp.recycle();
+                          return writeRawToUsb(ctx, role, escpos);
+                      } else if (json.has("text")) {
+                          ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                          baos.write(new byte[]{0x1B, 0x40});
+                          baos.write(json.getString("text").getBytes("UTF-8"));
+                          appendFeedAndAutoCut(baos);
+                          return writeRawToUsb(ctx, role, baos.toByteArray());
+                      }
+                      return "No printable data found";
+                  } catch (Exception e) {
+                      return "Payload error: " + e.getMessage();
+                  }
+              }
+
+              public static String writeRawToUsb(Context ctx, String role, byte[] data) {
+                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+                  UsbDevice device = getDeviceForRole(ctx, role);
                   if (device == null) return "No USB printer connected";
-                  if (!mgr.hasPermission(device)) return "USB permission not granted";
+                  if (!mgr.hasPermission(device)) return "USB permission not granted for " + role;
 
                   UsbInterface targetIntf = null;
                   UsbEndpoint outEp = null;
@@ -231,9 +301,7 @@ jobs:
               }
 
               public static void appendFeedAndAutoCut(ByteArrayOutputStream out) {
-                  // Feed extra ~20mm so cutter blade clears bottom text completely
                   out.write(0x1B); out.write(0x64); out.write(0x06);
-                  // Universal ESC/POS Feed & Partial/Full Auto-Cut (GS V 66 20)
                   out.write(0x1D); out.write(0x56); out.write(0x42); out.write(0x14);
               }
 
@@ -245,7 +313,7 @@ jobs:
                   int widthBytes = (w + 7) / 8;
 
                   ByteArrayOutputStream out = new ByteArrayOutputStream();
-                  out.write(0x1B); out.write(0x40); // Init
+                  out.write(0x1B); out.write(0x40);
                   out.write(0x1D); out.write(0x76); out.write(0x30); out.write(0x00);
                   out.write(widthBytes & 0xFF);
                   out.write((widthBytes >> 8) & 0xFF);
@@ -271,6 +339,213 @@ jobs:
                   appendFeedAndAutoCut(out);
                   return out.toByteArray();
               }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/srv/bridge/BridgeBackgroundService.java
+          package com.srv.bridge;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.wifi.WifiManager;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import java.io.BufferedReader;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.InetSocketAddress;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.net.URL;
+
+          public class BridgeBackgroundService extends Service {
+              public static final String CLOUD_URL = "https://srv-bridge.g-mittal44.workers.dev";
+              public static final String SECRET_KEY = "SRV_KURAI_2026";
+              public static volatile String lastStatus = "Starting Hybrid Bridge...";
+              private volatile boolean running = false;
+              private ServerSocket serverSocket;
+              private PowerManager.WakeLock wakeLock;
+              private WifiManager.WifiLock wifiLock;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  startForegroundNotification();
+                  acquireLocks();
+                  running = true;
+                  startLocalHttpServer();
+                  startCloudPoller();
+              }
+
+              private void startForegroundNotification() {
+                  String channelId = "srv_bridge_channel";
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationChannel ch = new NotificationChannel(
+                              channelId, "SRV Print Bridge Service", NotificationManager.IMPORTANCE_LOW);
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm != null) nm.createNotificationChannel(ch);
+                  }
+                  Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                          ? new Notification.Builder(this, channelId)
+                          : new Notification.Builder(this);
+                  Notification notif = nb.setContentTitle("SRV Print Bridge Active")
+                          .setContentText("Listening on Local Wi-Fi (8765) & Cloudflare")
+                          .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                          .build();
+                  startForeground(101, notif);
+              }
+
+              private void acquireLocks() {
+                  try {
+                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      if (pm != null) {
+                          wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SRVBridge::WakeLock");
+                          wakeLock.acquire();
+                      }
+                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                      if (wm != null) {
+                          wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SRVBridge::WifiLock");
+                          wifiLock.acquire();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void startLocalHttpServer() {
+                  new Thread(() -> {
+                      try {
+                          serverSocket = new ServerSocket();
+                          serverSocket.setReuseAddress(true);
+                          serverSocket.bind(new InetSocketAddress("0.0.0.0", 8765));
+                          while (running) {
+                              Socket client = serverSocket.accept();
+                              new Thread(() -> handleClient(client)).start();
+                          }
+                      } catch (Exception e) {
+                          lastStatus = "Local Server Error: " + e.getMessage();
+                      }
+                  }).start();
+              }
+
+              private void handleClient(Socket client) {
+                  try {
+                      InputStream is = client.getInputStream();
+                      BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+                      String reqLine = reader.readLine();
+                      if (reqLine == null) { client.close(); return; }
+
+                      int contentLen = 0;
+                      String line;
+                      while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                          if (line.toLowerCase().startsWith("content-length:")) {
+                              contentLen = Integer.parseInt(line.substring(15).trim());
+                          }
+                      }
+
+                      OutputStream os = client.getOutputStream();
+                      if (reqLine.startsWith("OPTIONS")) {
+                          String cors = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-SRV-KEY\r\nContent-Length: 0\r\n\r\n";
+                          os.write(cors.getBytes("UTF-8"));
+                          os.flush();
+                          client.close();
+                          return;
+                      }
+
+                      if (reqLine.startsWith("GET ")) {
+                          String okJson = "{\"status\":\"ONLINE\",\"mode\":\"HYBRID\"}";
+                          String resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + okJson.length() + "\r\n\r\n" + okJson;
+                          os.write(resp.getBytes("UTF-8"));
+                          os.flush();
+                          client.close();
+                          return;
+                      }
+
+                      char[] buf = new char[contentLen];
+                      int read = 0;
+                      while (read < contentLen) {
+                          int r = reader.read(buf, read, contentLen - read);
+                          if (r == -1) break;
+                          read += r;
+                      }
+                      String body = new String(buf, 0, read);
+                      String result = UsbPrinterHelper.processPrintPayload(this, body);
+                      lastStatus = "Local Print: " + result;
+
+                      String respJson = "{\"result\":\"" + result.replace("\"", "'") + "\"}";
+                      byte[] respBytes = respJson.getBytes("UTF-8");
+                      String httpResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + respBytes.length + "\r\n\r\n";
+                      os.write(httpResp.getBytes("UTF-8"));
+                      os.write(respBytes);
+                      os.flush();
+                      client.close();
+                  } catch (Exception e) {
+                      try { client.close(); } catch (Exception ignored) {}
+                  }
+              }
+
+              private void startCloudPoller() {
+                  new Thread(() -> {
+                      while (running) {
+                          try {
+                              URL url = new URL(CLOUD_URL + "/fetch");
+                              HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                              conn.setRequestMethod("GET");
+                              conn.setRequestProperty("X-SRV-KEY", SECRET_KEY);
+                              conn.setConnectTimeout(4000);
+                              conn.setReadTimeout(4000);
+
+                              if (conn.getResponseCode() == 200) {
+                                  BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                                  StringBuilder sb = new StringBuilder();
+                                  String ln;
+                                  while ((ln = br.readLine()) != null) sb.append(ln);
+                                  br.close();
+
+                                  JSONObject res = new JSONObject(sb.toString());
+                                  JSONArray jobs = res.optJSONArray("jobs");
+                                  if (jobs != null && jobs.length() > 0) {
+                                      for (int i = 0; i < jobs.length(); i++) {
+                                          String jobStr = jobs.getJSONObject(i).toString();
+                                          String r = UsbPrinterHelper.processPrintPayload(this, jobStr);
+                                          lastStatus = "Cloud Print: " + r;
+                                      }
+                                  } else {
+                                      lastStatus = "Cloud Connected (Ready)";
+                                  }
+                              }
+                              conn.disconnect();
+                          } catch (Exception e) {
+                              lastStatus = "Local Mode (Cloud Offline)";
+                          }
+                          try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                      }
+                  }).start();
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  return START_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                  try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
+                  try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
+                  super.onDestroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
           }
           EOF
 
@@ -332,19 +607,15 @@ jobs:
                       public void onStartPrinterDiscovery(List<PrinterId> priorityList) {
                           addPrinters(Collections.singletonList(buildPrinterInfo()));
                       }
-
                       @Override public void onStopPrinterDiscovery() {}
-
                       @Override
                       public void onValidatePrinters(List<PrinterId> printerIds) {
                           addPrinters(Collections.singletonList(buildPrinterInfo()));
                       }
-
                       @Override
                       public void onStartPrinterStateTracking(PrinterId printerId) {
                           addPrinters(Collections.singletonList(buildPrinterInfo()));
                       }
-
                       @Override public void onStopPrinterStateTracking(PrinterId printerId) {}
                       @Override public void onDestroy() {}
                   };
@@ -393,7 +664,7 @@ jobs:
                               if (trimmed != null) {
                                   byte[] escpos = UsbPrinterHelper.bitmapToEscPos(trimmed, 576, 175);
                                   trimmed.recycle();
-                                  result = UsbPrinterHelper.writeRawToUsb(SrvPrintService.this, escpos);
+                                  result = UsbPrinterHelper.writeRawToUsb(SrvPrintService.this, "receipt", escpos);
                                   if (!"OK".equals(result)) break;
                               }
                           }
@@ -434,50 +705,38 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.IntentFilter;
-          import android.graphics.Bitmap;
-          import android.graphics.BitmapFactory;
           import android.graphics.Color;
           import android.hardware.usb.UsbDevice;
           import android.hardware.usb.UsbManager;
+          import android.net.wifi.WifiInfo;
+          import android.net.wifi.WifiManager;
           import android.os.Build;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.provider.Settings;
-          import android.util.Base64;
           import android.widget.Button;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
           import android.widget.Toast;
-          import org.json.JSONObject;
-          import java.io.BufferedReader;
           import java.io.ByteArrayOutputStream;
-          import java.io.InputStream;
-          import java.io.InputStreamReader;
-          import java.io.OutputStream;
-          import java.net.ServerSocket;
-          import java.net.Socket;
           import java.util.HashMap;
 
           public class MainActivity extends Activity {
               private static final String ACTION_USB_PERMISSION = "com.srv.bridge.USB_PERMISSION";
               private UsbManager usbManager;
               private LinearLayout deviceListLayout;
-              private ServerSocket serverSocket;
-              private boolean serverRunning = false;
+              private TextView statusTv;
+              private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
               private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
                   @Override
                   public void onReceive(Context context, Intent intent) {
                       String action = intent.getAction();
                       if (ACTION_USB_PERMISSION.equals(action)) {
-                          UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                           boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                          if (granted && device != null) {
-                              UsbPrinterHelper.preferredDevice = device;
-                              Toast.makeText(context, "✅ USB Permission Granted!", Toast.LENGTH_SHORT).show();
-                          } else {
-                              Toast.makeText(context, "❌ USB Permission Denied", Toast.LENGTH_SHORT).show();
-                          }
+                          Toast.makeText(context, granted ? "✅ USB Permission Granted!" : "❌ Permission Denied", Toast.LENGTH_SHORT).show();
                           refreshUsbDevices();
                       } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action) ||
                                  UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
@@ -491,44 +750,52 @@ jobs:
                   super.onCreate(savedInstanceState);
                   usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
 
+                  Intent svcIntent = new Intent(this, BridgeBackgroundService.class);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(svcIntent);
+                  } else {
+                      startService(svcIntent);
+                  }
+
                   ScrollView scroll = new ScrollView(this);
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setPadding(32, 32, 32, 32);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.4 (Auto-Cut +20mm)");
-                  title.setTextSize(22);
+                  title.setText("SRV Print Bridge v1.5 (Hybrid Cloud + Hub)");
+                  title.setTextSize(20);
                   title.setTextColor(Color.BLACK);
                   root.addView(title);
 
-                  TextView sub = new TextView(this);
-                  sub.setText("1) Direct POS Bridge: http://127.0.0.1:8765\n2) Universal System Printer (Chrome, PDF, All Apps)");
-                  sub.setPadding(0, 10, 0, 20);
-                  root.addView(sub);
+                  TextView netInfo = new TextView(this);
+                  netInfo.setText("Local Wi-Fi IP: http://" + getLocalIp() + ":8765\nCloud Relay: " + BridgeBackgroundService.CLOUD_URL);
+                  netInfo.setPadding(0, 10, 0, 10);
+                  netInfo.setTextColor(Color.DKGRAY);
+                  root.addView(netInfo);
 
-                  Button btnSysPrint = new Button(this);
-                  btnSysPrint.setText("⚙️ ENABLE UNIVERSAL SYSTEM PRINT");
-                  btnSysPrint.setBackgroundColor(Color.parseColor("#1B5E20"));
-                  btnSysPrint.setTextColor(Color.WHITE);
-                  btnSysPrint.setOnClickListener(v -> {
-                      try {
-                          startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS));
-                      } catch (Exception e) {
-                          Toast.makeText(this, "Settings > Printing में जाकर SRV Print Bridge ON करें", Toast.LENGTH_LONG).show();
-                      }
-                  });
-                  root.addView(btnSysPrint);
+                  statusTv = new TextView(this);
+                  statusTv.setText("Status: Initializing...");
+                  statusTv.setTextColor(Color.parseColor("#1B5E20"));
+                  statusTv.setPadding(0, 4, 0, 16);
+                  root.addView(statusTv);
 
                   Button btnRefresh = new Button(this);
-                  btnRefresh.setText("🔄 REFRESH USB PRINTERS");
+                  btnRefresh.setText("🔄 REFRESH USB HUB PRINTERS");
                   btnRefresh.setOnClickListener(v -> refreshUsbDevices());
                   root.addView(btnRefresh);
 
                   Button btnTest = new Button(this);
-                  btnTest.setText("🖨️✂️ TEST PRINT & AUTO-CUT (80MM)");
-                  btnTest.setOnClickListener(v -> new Thread(this::sendTestPrint).start());
+                  btnTest.setText("🖨️✂️ TEST PRINT (80MM RECEIPT)");
+                  btnTest.setOnClickListener(v -> new Thread(() -> sendTestPrint("receipt")).start());
                   root.addView(btnTest);
+
+                  Button btnSysPrint = new Button(this);
+                  btnSysPrint.setText("⚙️ SYSTEM PRINT SETTINGS");
+                  btnSysPrint.setOnClickListener(v -> {
+                      try { startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS)); } catch (Exception ignored) {}
+                  });
+                  root.addView(btnSysPrint);
 
                   deviceListLayout = new LinearLayout(this);
                   deviceListLayout.setOrientation(LinearLayout.VERTICAL);
@@ -549,13 +816,29 @@ jobs:
                   }
 
                   refreshUsbDevices();
-                  startHttpServer();
+                  startStatusUpdater();
               }
 
-              @Override
-              protected void onNewIntent(Intent intent) {
-                  super.onNewIntent(intent);
-                  refreshUsbDevices();
+              private String getLocalIp() {
+                  try {
+                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                      WifiInfo wi = wm.getConnectionInfo();
+                      int ip = wi.getIpAddress();
+                      if (ip == 0) return "192.168.43.1";
+                      return String.format("%d.%d.%d.%d", (ip & 0xff), (ip >> 8 & 0xff), (ip >> 16 & 0xff), (ip >> 24 & 0xff));
+                  } catch (Exception e) {
+                      return "192.168.43.1";
+                  }
+              }
+
+              private void startStatusUpdater() {
+                  uiHandler.postDelayed(new Runnable() {
+                      @Override
+                      public void run() {
+                          statusTv.setText("Status: " + BridgeBackgroundService.lastStatus);
+                          uiHandler.postDelayed(this, 1500);
+                      }
+                  }, 1000);
               }
 
               private void requestUsbPermission(UsbDevice device) {
@@ -565,7 +848,7 @@ jobs:
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                       flags |= PendingIntent.FLAG_MUTABLE;
                   }
-                  PendingIntent pi = PendingIntent.getBroadcast(this, 0, permIntent, flags);
+                  PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), permIntent, flags);
                   usbManager.requestPermission(device, pi);
               }
 
@@ -574,133 +857,74 @@ jobs:
                   HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
                   if (devices.isEmpty()) {
                       TextView tv = new TextView(this);
-                      tv.setText("No USB printer detected. Check OTG cable.");
+                      tv.setText("No USB printer detected on OTG/Hub.");
                       tv.setTextColor(Color.RED);
                       deviceListLayout.addView(tv);
-                      UsbPrinterHelper.preferredDevice = null;
                       return;
                   }
 
+                  String recKey = UsbPrinterHelper.getSavedRoleKey(this, "receipt");
+                  String lblKey = UsbPrinterHelper.getSavedRoleKey(this, "label");
+
                   for (UsbDevice d : devices.values()) {
                       boolean hasPerm = usbManager.hasPermission(d);
-                      if (hasPerm && UsbPrinterHelper.preferredDevice == null) {
-                          UsbPrinterHelper.preferredDevice = d;
-                      }
+                      String key = d.getVendorId() + ":" + d.getProductId();
+                      String roleTag = "";
+                      if (key.equals(recKey)) roleTag += " [RECEIPT 80MM]";
+                      if (key.equals(lblKey)) roleTag += " [BARCODE LABEL]";
 
                       TextView info = new TextView(this);
                       String name = d.getProductName() != null ? d.getProductName() : d.getDeviceName();
-                      info.setText("USB: " + name + " (VID:" + d.getVendorId() + " PID:" + d.getProductId() + ")\nStatus: " +
-                              (hasPerm ? "✅ PERMISSION GRANTED" : "⚠️ PERMISSION NEEDED"));
+                      info.setText("USB: " + name + " (" + key + ")" + roleTag + "\nPermission: " + (hasPerm ? "✅ GRANTED" : "⚠️ NEEDED"));
                       info.setTextColor(hasPerm ? Color.parseColor("#1B5E20") : Color.parseColor("#E65100"));
-                      info.setPadding(0, 16, 0, 8);
+                      info.setPadding(0, 18, 0, 6);
                       deviceListLayout.addView(info);
 
-                      Button btnAllow = new Button(this);
-                      btnAllow.setText(hasPerm ? "✅ Selected (Ready for All Apps)" : "🔓 ALLOW USB PERMISSION");
-                      btnAllow.setOnClickListener(v -> {
-                          UsbPrinterHelper.preferredDevice = d;
-                          if (usbManager.hasPermission(d)) {
-                              Toast.makeText(this, "✅ Printer Ready!", Toast.LENGTH_SHORT).show();
+                      if (!hasPerm) {
+                          Button btnAllow = new Button(this);
+                          btnAllow.setText("🔓 ALLOW USB PERMISSION");
+                          btnAllow.setOnClickListener(v -> requestUsbPermission(d));
+                          deviceListLayout.addView(btnAllow);
+                      } else {
+                          LinearLayout row = new LinearLayout(this);
+                          row.setOrientation(LinearLayout.HORIZONTAL);
+
+                          Button btnRec = new Button(this);
+                          btnRec.setText("Set Receipt 80mm");
+                          btnRec.setOnClickListener(v -> {
+                              UsbPrinterHelper.setPrinterRole(this, "receipt", d);
                               refreshUsbDevices();
-                          } else {
-                              requestUsbPermission(d);
-                          }
-                      });
-                      deviceListLayout.addView(btnAllow);
+                          });
+                          row.addView(btnRec);
+
+                          Button btnLbl = new Button(this);
+                          btnLbl.setText("Set Barcode Label");
+                          btnLbl.setOnClickListener(v -> {
+                              UsbPrinterHelper.setPrinterRole(this, "label", d);
+                              refreshUsbDevices();
+                          });
+                          row.addView(btnLbl);
+                          deviceListLayout.addView(row);
+                      }
                   }
               }
 
-              private void sendTestPrint() {
-                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.4 (80mm)\n    Auto-Cut (+20mm): READY!\n\n";
+              private void sendTestPrint(String role) {
+                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.5 Hybrid\n   Local + Cloudflare: ACTIVE!\n\n";
                   ByteArrayOutputStream baos = new ByteArrayOutputStream();
                   try {
                       baos.write(new byte[]{0x1B, 0x40});
                       baos.write(text.getBytes("UTF-8"));
                       UsbPrinterHelper.appendFeedAndAutoCut(baos);
                   } catch (Exception ignored) {}
-                  String res = UsbPrinterHelper.writeRawToUsb(this, baos.toByteArray());
-                  runOnUiThread(() -> Toast.makeText(this, "Test Print: " + res, Toast.LENGTH_LONG).show());
-              }
-
-              private void startHttpServer() {
-                  serverRunning = true;
-                  new Thread(() -> {
-                      try {
-                          serverSocket = new ServerSocket(8765);
-                          while (serverRunning) {
-                              Socket client = serverSocket.accept();
-                              new Thread(() -> handleClient(client)).start();
-                          }
-                      } catch (Exception ignored) {}
-                  }).start();
-              }
-
-              private void handleClient(Socket client) {
-                  try {
-                      InputStream is = client.getInputStream();
-                      BufferedReader reader = new BufferedReader(new InputStreamReader(is));
-                      String reqLine = reader.readLine();
-                      if (reqLine == null) { client.close(); return; }
-
-                      int contentLen = 0;
-                      String line;
-                      while ((line = reader.readLine()) != null && !line.isEmpty()) {
-                          if (line.toLowerCase().startsWith("content-length:")) {
-                              contentLen = Integer.parseInt(line.substring(15).trim());
-                          }
-                      }
-
-                      OutputStream os = client.getOutputStream();
-                      if (reqLine.startsWith("OPTIONS")) {
-                          String cors = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\n\r\n";
-                          os.write(cors.getBytes());
-                          os.flush();
-                          client.close();
-                          return;
-                      }
-
-                      char[] buf = new char[contentLen];
-                      int read = 0;
-                      while (read < contentLen) {
-                          int r = reader.read(buf, read, contentLen - read);
-                          if (r == -1) break;
-                          read += r;
-                      }
-                      String body = new String(buf, 0, read);
-                      String result = "Invalid request";
-
-                      if (reqLine.contains("/print/receipt")) {
-                          JSONObject json = new JSONObject(body);
-                          String imgStr = json.getString("image");
-                          int widthPx = json.optInt("widthPx", 576);
-                          int threshold = json.optInt("threshold", 165);
-                          if (imgStr.contains(",")) imgStr = imgStr.substring(imgStr.indexOf(",") + 1);
-                          byte[] imgBytes = Base64.decode(imgStr, Base64.DEFAULT);
-                          Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
-                          if (bmp != null) {
-                              byte[] escpos = UsbPrinterHelper.bitmapToEscPos(bmp, widthPx, threshold);
-                              result = UsbPrinterHelper.writeRawToUsb(this, escpos);
-                          } else {
-                              result = "Failed to decode image";
-                          }
-                      }
-
-                      String respJson = "{\"result\":\"" + result.replace("\"", "'") + "\"}";
-                      String httpResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + respJson.getBytes().length + "\r\n\r\n" + respJson;
-                      os.write(httpResp.getBytes());
-                      os.flush();
-                      client.close();
-                  } catch (Exception e) {
-                      try { client.close(); } catch (Exception ignored) {}
-                  }
+                  String res = UsbPrinterHelper.writeRawToUsb(this, role, baos.toByteArray());
+                  runOnUiThread(() -> Toast.makeText(this, "Test (" + role + "): " + res, Toast.LENGTH_LONG).show());
               }
 
               @Override
               protected void onDestroy() {
-                  super.onDestroy();
-                  serverRunning = false;
                   try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {}
-                  try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                  super.onDestroy();
               }
           }
           EOF
@@ -708,8 +932,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.4 APK
+      - name: Upload SRV-Print-Bridge v1.5 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.4-APK
+          name: SRV-Print-Bridge-v1.5-APK
           path: app/build/outputs/apk/debug/app-debug.apk
