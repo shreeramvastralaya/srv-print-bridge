@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v1.5 Android Project
+      - name: Generate SRV POS v1.6 Android Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 6
-                  versionName "1.5"
+                  versionCode 7
+                  versionName "1.6"
               }
               buildTypes {
                   release {
@@ -85,6 +85,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.VIBRATE" />
               <application
                   android:label="SRV POS"
@@ -111,6 +112,7 @@ jobs:
           import android.Manifest;
           import android.app.Activity;
           import android.content.Context;
+          import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.graphics.Color;
           import android.media.AudioManager;
@@ -122,6 +124,10 @@ jobs:
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
           import android.print.PrintManager;
+          import android.speech.RecognitionListener;
+          import android.speech.RecognizerIntent;
+          import android.speech.SpeechRecognizer;
+          import android.speech.tts.TextToSpeech;
           import android.view.Gravity;
           import android.view.View;
           import android.view.ViewGroup;
@@ -143,18 +149,28 @@ jobs:
           import com.journeyapps.barcodescanner.DefaultDecoderFactory;
           import com.journeyapps.barcodescanner.camera.CameraSettings;
           import org.json.JSONObject;
+          import java.util.ArrayList;
           import java.util.Arrays;
           import java.util.List;
+          import java.util.Locale;
 
           public class MainActivity extends Activity {
               private static final int CAMERA_PERM_REQ = 101;
+              private static final int MIC_PERM_REQ = 102;
               private static final long SCAN_COOLDOWN_MS = 1500;
               private static final String SRV_PATTERN = "^[A-Za-z0-9]*-\\d+(\\.\\d+)?(-\\d+(\\.\\d+)?)?$";
+
               private WebView webView;
               private FrameLayout scannerContainer;
               private DecoratedBarcodeView barcodeView;
               private TextView scanStatusTxt;
               private ToneGenerator toneGen;
+              private TextToSpeech tts;
+              private boolean ttsReady = false;
+              private SpeechRecognizer speechRecognizer;
+              private Intent speechIntent;
+              private boolean voiceActive = false;
+
               private final Handler mainHandler = new Handler(Looper.getMainLooper());
               private boolean isScanning = false;
               private boolean torchOn = false;
@@ -168,6 +184,17 @@ jobs:
                   try {
                       toneGen = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
                   } catch (Exception ignored) {}
+
+                  tts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) {
+                          int res = tts.setLanguage(new Locale("hi", "IN"));
+                          if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                              tts.setLanguage(Locale.US);
+                          }
+                          tts.setSpeechRate(1.08f);
+                          ttsReady = true;
+                      }
+                  });
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -187,12 +214,10 @@ jobs:
                           ViewGroup.LayoutParams.MATCH_PARENT,
                           ViewGroup.LayoutParams.MATCH_PARENT));
                   barcodeView.setStatusText("");
-                  // Allow SRV QR_CODE + Legacy CODE_128 only
                   barcodeView.getBarcodeView().setDecoderFactory(
                           new DefaultDecoderFactory(Arrays.asList(BarcodeFormat.QR_CODE, BarcodeFormat.CODE_128)));
                   scannerContainer.addView(barcodeView);
 
-                  // Control bar over scanner
                   LinearLayout topBar = new LinearLayout(this);
                   topBar.setOrientation(LinearLayout.HORIZONTAL);
                   topBar.setBackgroundColor(Color.parseColor("#CC1E272E"));
@@ -273,6 +298,22 @@ jobs:
                               }
                           });
                       }
+
+                      @JavascriptInterface
+                      public void toggleVoice() {
+                          runOnUiThread(() -> {
+                              if (voiceActive) {
+                                  stopVoiceMode();
+                              } else {
+                                  checkPermAndStartVoice();
+                              }
+                          });
+                      }
+
+                      @JavascriptInterface
+                      public void speak(String msg) {
+                          runOnUiThread(() -> speakOut(msg));
+                      }
                   }, "AndroidPrint");
 
                   root.addView(webView);
@@ -290,13 +331,11 @@ jobs:
                           String cleanCode = null;
 
                           if (fmt == BarcodeFormat.QR_CODE) {
-                              // Strict QR filter: MUST start with "SRV:" (blocks all UPI/Payment QRs)
                               if (!raw.startsWith("SRV:")) return;
                               String stripped = raw.substring(4).trim();
                               if (!stripped.matches(SRV_PATTERN)) return;
                               cleanCode = stripped;
                           } else if (fmt == BarcodeFormat.CODE_128) {
-                              // Legacy 1D barcode support
                               if (!raw.matches(SRV_PATTERN)) return;
                               cleanCode = raw;
                           } else {
@@ -315,14 +354,14 @@ jobs:
                           final String finalCode = cleanCode;
                           runOnUiThread(() -> {
                               if (isRepeat) {
-                                  scanStatusTxt.setText("🔁 रिपीट: " + finalCode);
+                                  scanStatusTxt.setText("⚠️ डबल एंट्री: " + finalCode);
                                   scanStatusTxt.setTextColor(Color.parseColor("#F1C40F"));
                               } else {
                                   scanStatusTxt.setText("✅ स्कैन: " + finalCode);
                                   scanStatusTxt.setTextColor(Color.parseColor("#2ECC71"));
                               }
                               String quoted = JSONObject.quote(finalCode);
-                              webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + "); }", null);
+                              webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + ", " + isRepeat + "); }", null);
                           });
                       }
 
@@ -331,29 +370,174 @@ jobs:
                   });
               }
 
+              private void speakOut(String text) {
+                  if (tts != null && ttsReady && text != null && !text.isEmpty()) {
+                      tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "SRV_TTS");
+                  }
+              }
+
               private void playScanBeep(boolean isRepeat) {
                   try {
                       Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                       if (vib != null && vib.hasVibrator()) {
-                          vib.vibrate(isRepeat ? 140 : 60);
+                          vib.vibrate(isRepeat ? 160 : 60);
                       }
                   } catch (Exception ignored) {}
+
+                  if (isRepeat) {
+                      speakOut("सावधान, डबल एंट्री हुई, एक ही माल दो बार जुड़ा है");
+                      return;
+                  }
 
                   try {
                       if (toneGen == null) {
                           toneGen = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
                       }
-                      if (isRepeat) {
-                          toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180);
-                          mainHandler.postDelayed(() -> {
-                              try {
-                                  if (toneGen != null) toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 180);
-                              } catch (Exception ignored) {}
-                          }, 220);
-                      } else {
-                          toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 130);
-                      }
+                      toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 130);
                   } catch (Exception ignored) {}
+              }
+
+              // --- VOICE COMMAND ENGINE (WAKE WORD: "SRV") ---
+              private void checkPermAndStartVoice() {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                      startVoiceMode();
+                  } else {
+                      requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_PERM_REQ);
+                  }
+              }
+
+              private void startVoiceMode() {
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      Toast.makeText(this, "इस फ़ोन में Voice Recognition उपलब्ध नहीं है", Toast.LENGTH_LONG).show();
+                      return;
+                  }
+                  voiceActive = true;
+                  updateWebMicUI(true);
+                  speakOut("एस आर वी वॉइस चालू");
+                  if (!isScanning) {
+                      checkPermAndStartScan();
+                  }
+                  initSpeechRecognizer();
+                  mainHandler.postDelayed(this::listenNextCycle, 900);
+              }
+
+              private void stopVoiceMode() {
+                  voiceActive = false;
+                  updateWebMicUI(false);
+                  if (speechRecognizer != null) {
+                      try {
+                          speechRecognizer.cancel();
+                          speechRecognizer.destroy();
+                      } catch (Exception ignored) {}
+                      speechRecognizer = null;
+                  }
+                  speakOut("वॉइस बंद");
+              }
+
+              private void updateWebMicUI(boolean active) {
+                  webView.evaluateJavascript("if(typeof setMicState==='function'){ setMicState(" + active + "); }", null);
+              }
+
+              private void initSpeechRecognizer() {
+                  if (speechRecognizer != null) {
+                      try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                  }
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                  speechIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN");
+                  speechIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+
+                  speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                      @Override public void onReadyForSpeech(Bundle params) {}
+                      @Override public void onBeginningOfSpeech() {}
+                      @Override public void onRmsChanged(float rmsdB) {}
+                      @Override public void onBufferReceived(byte[] buffer) {}
+                      @Override public void onEndOfSpeech() {}
+
+                      @Override
+                      public void onError(int error) {
+                          if (voiceActive) {
+                              mainHandler.postDelayed(MainActivity.this::listenNextCycle, 350);
+                          }
+                      }
+
+                      @Override
+                      public void onResults(Bundle results) {
+                          ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                          if (matches != null && !matches.isEmpty()) {
+                              processVoicePhrases(matches);
+                          }
+                          if (voiceActive) {
+                              mainHandler.postDelayed(MainActivity.this::listenNextCycle, 300);
+                          }
+                      }
+
+                      @Override
+                      public void onPartialResults(Bundle partialResults) {
+                          ArrayList<String> matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                          if (matches != null && !matches.isEmpty()) {
+                              processVoicePhrases(matches);
+                          }
+                      }
+
+                      @Override public void onEvent(int eventType, Bundle params) {}
+                  });
+              }
+
+              private long lastVoiceActionTime = 0;
+
+              private void processVoicePhrases(ArrayList<String> phrases) {
+                  long now = System.currentTimeMillis();
+                  if (now - lastVoiceActionTime < 2000) return;
+
+                  for (String raw : phrases) {
+                      if (raw == null) continue;
+                      String s = raw.toLowerCase(Locale.ROOT).trim();
+
+                      // Wake-word check: MUST contain "srv", "s r v", or Hindi "एस आर वी" / "एसआरवी"
+                      boolean hasWakeWord = s.contains("srv") || s.contains("s r v") ||
+                                            s.contains("एस आर वी") || s.contains("एसआरवी");
+                      if (!hasWakeWord) continue;
+
+                      if (s.contains("print") || s.contains("okay") || s.contains("ok") ||
+                          s.contains("प्रिंट") || s.contains("ओके") || s.contains("निकालो") || s.contains("बिल")) {
+                          lastVoiceActionTime = now;
+                          if (isScanning) stopContinuousScan();
+                          webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('PRINT'); }", null);
+                          return;
+                      }
+                      if (s.contains("cancel") || s.contains("delete") || s.contains("remove") ||
+                          s.contains("हटाओ") || s.contains("डिलीट") || s.contains("कैंसिल")) {
+                          lastVoiceActionTime = now;
+                          webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CANCEL_LAST'); }", null);
+                          return;
+                      }
+                      if (s.contains("clear") || s.contains("new") || s.contains("साफ़") || s.contains("नया")) {
+                          lastVoiceActionTime = now;
+                          webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLEAR'); }", null);
+                          return;
+                      }
+                      if (s.contains("scan") || s.contains("camera") || s.contains("स्कैन") || s.contains("कैमरा")) {
+                          lastVoiceActionTime = now;
+                          if (!isScanning) checkPermAndStartScan();
+                          return;
+                      }
+                      if (s.contains("stop") || s.contains("बंद")) {
+                          lastVoiceActionTime = now;
+                          if (isScanning) stopContinuousScan();
+                          return;
+                      }
+                  }
+              }
+
+              private void listenNextCycle() {
+                  if (!voiceActive || speechRecognizer == null) return;
+                  try {
+                      speechRecognizer.startListening(speechIntent);
+                  } catch (Exception e) {
+                      mainHandler.postDelayed(this::listenNextCycle, 600);
+                  }
               }
 
               private void switchCamera() {
@@ -411,6 +595,12 @@ jobs:
                       } else {
                           Toast.makeText(this, "कैमरा परमिशन Allow करें (While using the app)", Toast.LENGTH_LONG).show();
                       }
+                  } else if (requestCode == MIC_PERM_REQ) {
+                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                          startVoiceMode();
+                      } else {
+                          Toast.makeText(this, "माइक परमिशन Allow करें ताकि SRV Voice काम करे", Toast.LENGTH_LONG).show();
+                      }
                   }
               }
 
@@ -418,17 +608,30 @@ jobs:
               protected void onResume() {
                   super.onResume();
                   if (isScanning) barcodeView.resume();
+                  if (voiceActive) mainHandler.postDelayed(this::listenNextCycle, 400);
               }
 
               @Override
               protected void onPause() {
                   super.onPause();
                   if (isScanning) barcodeView.pause();
+                  if (speechRecognizer != null) {
+                      try { speechRecognizer.cancel(); } catch (Exception ignored) {}
+                  }
               }
 
               @Override
               protected void onDestroy() {
                   super.onDestroy();
+                  voiceActive = false;
+                  if (speechRecognizer != null) {
+                      try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+                      speechRecognizer = null;
+                  }
+                  if (tts != null) {
+                      try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
+                      tts = null;
+                  }
                   if (toneGen != null) {
                       try { toneGen.release(); } catch (Exception ignored) {}
                       toneGen = null;
@@ -470,9 +673,18 @@ jobs:
                       border-bottom: 2px solid #d35400;
                   }
                   .udhar-top-row {
-                      display: flex; align-items: center; gap: 10px; width: 100%;
+                      display: flex; align-items: center; gap: 8px; width: 100%;
                   }
-                  .udhar-strip label { font-weight: bold; color: black; font-size: 18px; cursor: pointer; }
+                  .udhar-strip label { font-weight: bold; color: black; font-size: 16px; cursor: pointer; }
+                  .mic-toggle-btn {
+                      margin-left: auto; padding: 6px 10px; border-radius: 6px; border: 2px solid #1e272e;
+                      background: #ecf0f1; color: #1e272e; font-size: 13px; font-weight: 900;
+                      cursor: pointer; white-space: nowrap; flex-shrink: 0;
+                  }
+                  .mic-toggle-btn.active {
+                      background: #c0392b; color: white; border-color: #ffffff;
+                      box-shadow: 0 0 8px rgba(192, 57, 43, 0.7);
+                  }
                   #udharSummaryPill {
                       display: none; flex: 1; background: #fff8e1; border: 2px solid #b9770e;
                       border-radius: 6px; padding: 5px 10px; font-size: 14px; font-weight: bold;
@@ -640,12 +852,13 @@ jobs:
 
               <div class="udhar-strip">
                   <div class="udhar-top-row">
-                      <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:25px; height:25px; flex-shrink:0;">
-                      <label for="chkUdhar" style="white-space:nowrap;">UDHAR (Khata Link)</label>
+                      <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:24px; height:24px; flex-shrink:0;">
+                      <label for="chkUdhar" style="white-space:nowrap;">UDHAR (Khata)</label>
                       <div id="udharSummaryPill">
                           <span id="udharSummaryText" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
                           <button type="button" class="btn-udhar-edit" onclick="expandUdharFolder()">✏️ बदलें</button>
                       </div>
+                      <button type="button" id="btnMicToggle" class="mic-toggle-btn" onclick="toggleVoiceMic()">🎤 MIC OFF</button>
                   </div>
                   <div id="udharInputs">
                       <input list="khataCustomers" id="custName" placeholder="Customer Name (कस्टमर का नाम)" oninput="onCustNameAutoFill()">
@@ -777,6 +990,80 @@ jobs:
                       loadKhataData();
                   };
 
+                  function toggleVoiceMic() {
+                      if (window.AndroidPrint && typeof window.AndroidPrint.toggleVoice === 'function') {
+                          window.AndroidPrint.toggleVoice();
+                      } else {
+                          alert('SRV Voice कमांड सिर्फ़ SRV POS APK में काम करता है।');
+                      }
+                  }
+
+                  function setMicState(isOn) {
+                      const btn = document.getElementById('btnMicToggle');
+                      if (!btn) return;
+                      if (isOn) {
+                          btn.classList.add('active');
+                          btn.innerText = '🎙️ SRV ON';
+                      } else {
+                          btn.classList.remove('active');
+                          btn.innerText = '🎤 MIC OFF';
+                      }
+                  }
+
+                  function speakHindi(msg) {
+                      if (window.AndroidPrint && typeof window.AndroidPrint.speak === 'function') {
+                          window.AndroidPrint.speak(msg);
+                      }
+                  }
+
+                  function onVoiceCommand(cmd) {
+                      if (cmd === 'PRINT') {
+                          if (billData.length === 0) {
+                              speakHindi('बिल खाली है');
+                              return;
+                          }
+                          let u = document.getElementById('chkUdhar').checked;
+                          let cName = u ? document.getElementById('custName').value.trim() : "CASH";
+                          let cMob = u ? document.getElementById('custMob').value.trim() : "";
+                          let cAddr = u ? document.getElementById('custAddr').value.trim() : "";
+                          let net = parseFloat(document.getElementById('scrNet').innerText.replace('₹',''));
+                          if (u && !cName) {
+                              speakHindi('कस्टमर का नाम डालें');
+                              expandUdharFolder();
+                              return;
+                          }
+                          let billNo = parseInt(localStorage.getItem('billCounter'));
+                          const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
+                          pendingJob = {
+                              mode: 'new',
+                              billNo: billNo,
+                              dateTime: new Date().toLocaleString(),
+                              cName: cName,
+                              cMob: cMob,
+                              cAddr: cAddr,
+                              net: net,
+                              items: JSON.parse(JSON.stringify(billData)),
+                              isDuplicate: false,
+                              alreadySaved: false
+                          };
+                          currentPreviewUrl = renderJobToCanvas(pendingJob, widthPx);
+                          speakHindi('बिल प्रिंट हो रहा है');
+                          executeBridgePrint();
+                      } else if (cmd === 'CANCEL_LAST') {
+                          if (billData.length > 0) {
+                              billData.pop();
+                              renderBill();
+                              resetInputs();
+                              speakHindi('आखिरी आइटम हटा दिया');
+                          } else {
+                              speakHindi('बिल खाली है');
+                          }
+                      } else if (cmd === 'CLEAR') {
+                          clearBillData();
+                          speakHindi('नया बिल शुरू');
+                      }
+                  }
+
                   function openCameraScanner() {
                       if (window.AndroidPrint && typeof window.AndroidPrint.startScan === 'function') {
                           window.AndroidPrint.startScan();
@@ -785,7 +1072,7 @@ jobs:
                       }
                   }
 
-                  function onNativeScan(code) {
+                  function onNativeScan(code, isRepeat) {
                       if (!code) return;
                       clearTimeout(typingTimer);
                       document.getElementById('rate').value = code.trim();
@@ -1066,7 +1353,6 @@ jobs:
                           addText(job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***', 18, true, 16);
                       }
 
-                      // +20mm extra bottom feed buffer (~160px @ 203 DPI) so auto-cutter never clips bottom text
                       const extraCutFeedPx = Math.round(160 * scale);
                       const canvas = document.createElement('canvas');
                       canvas.width = widthPx;
@@ -1396,9 +1682,8 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS v1.5 APK
+      - name: Upload SRV-POS v1.6 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v1.5-APK
+          name: SRV-POS-v1.6-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-
