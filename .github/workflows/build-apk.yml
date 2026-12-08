@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.5 Hybrid Project
+      - name: Generate SRV Print Bridge v1.6 Hybrid TSPL Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
           mkdir -p app/src/main/res/xml
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 6
-                  versionName "1.5"
+                  versionCode 7
+                  versionName "1.6"
               }
               buildTypes {
                   release {
@@ -163,6 +163,7 @@ jobs:
           import android.util.Base64;
           import org.json.JSONObject;
           import java.io.ByteArrayOutputStream;
+          import java.nio.charset.StandardCharsets;
           import java.util.HashMap;
           import java.util.HashSet;
           import java.util.Set;
@@ -193,10 +194,19 @@ jobs:
                           if (k.equals(targetKey)) return d;
                       }
                   }
+                  if ("label".equals(role)) {
+                      for (UsbDevice d : map.values()) {
+                          if (d.getVendorId() == 4611) return d;
+                      }
+                  }
                   return map.values().iterator().next();
               }
 
               public static synchronized String processPrintPayload(Context ctx, String body) {
+                  return processPrintPayload(ctx, body, "");
+              }
+
+              public static synchronized String processPrintPayload(Context ctx, String body, String reqPath) {
                   try {
                       JSONObject json = new JSONObject(body);
                       String jobId = json.optString("jobId", "");
@@ -206,32 +216,125 @@ jobs:
                           if (processedJobs.size() > 200) processedJobs.clear();
                       }
 
-                      String role = json.optString("printer", "receipt");
-                      if (json.has("rawBase64")) {
+                      String role = json.optString("printer", "");
+                      if (role.isEmpty()) {
+                          role = (reqPath != null && reqPath.contains("/label")) ? "label" : "receipt";
+                      }
+
+                      if (json.has("tspl")) {
+                          byte[] raw = json.getString("tspl").getBytes(StandardCharsets.UTF_8);
+                          return writeRawToUsb(ctx, "label", raw);
+                      } else if (json.has("rawBase64")) {
                           byte[] raw = Base64.decode(json.getString("rawBase64"), Base64.DEFAULT);
                           return writeRawToUsb(ctx, role, raw);
                       } else if (json.has("image")) {
                           String imgStr = json.getString("image");
-                          int widthPx = json.optInt("widthPx", 576);
-                          int threshold = json.optInt("threshold", 165);
                           if (imgStr.contains(",")) imgStr = imgStr.substring(imgStr.indexOf(",") + 1);
                           byte[] imgBytes = Base64.decode(imgStr, Base64.DEFAULT);
                           Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
                           if (bmp == null) return "Failed to decode image";
-                          byte[] escpos = bitmapToEscPos(bmp, widthPx, threshold);
-                          bmp.recycle();
-                          return writeRawToUsb(ctx, role, escpos);
+
+                          if ("label".equals(role)) {
+                              double widthMm = json.optDouble("widthMm", 103.0);
+                              double heightMm = json.optDouble("heightMm", 25.0);
+                              double gapMm = json.optDouble("gapMm", 3.0);
+                              int density = json.optInt("density", 11);
+                              int threshold = json.optInt("threshold", 170);
+                              int copies = Math.max(1, json.optInt("copies", 1));
+                              byte[] tspl = bitmapToTspl(bmp, widthMm, heightMm, gapMm, density, threshold, copies);
+                              bmp.recycle();
+                              return writeRawToUsb(ctx, "label", tspl);
+                          } else {
+                              int widthPx = json.optInt("widthPx", 576);
+                              int threshold = json.optInt("threshold", 165);
+                              byte[] escpos = bitmapToEscPos(bmp, widthPx, threshold);
+                              bmp.recycle();
+                              return writeRawToUsb(ctx, "receipt", escpos);
+                          }
                       } else if (json.has("text")) {
+                          if ("label".equals(role)) {
+                              String t = json.getString("text").replace("\"", "'");
+                              String tsplCmd = "SIZE 103 mm, 25 mm\r\nGAP 3 mm, 0 mm\r\nDIRECTION 1\r\nDENSITY 11\r\nCLS\r\nTEXT 30,40,\"3\",0,1,1,\"" + t + "\"\r\nPRINT 1,1\r\n";
+                              return writeRawToUsb(ctx, "label", tsplCmd.getBytes(StandardCharsets.UTF_8));
+                          }
                           ByteArrayOutputStream baos = new ByteArrayOutputStream();
                           baos.write(new byte[]{0x1B, 0x40});
-                          baos.write(json.getString("text").getBytes("UTF-8"));
+                          baos.write(json.getString("text").getBytes(StandardCharsets.UTF_8));
                           appendFeedAndAutoCut(baos);
-                          return writeRawToUsb(ctx, role, baos.toByteArray());
+                          return writeRawToUsb(ctx, "receipt", baos.toByteArray());
                       }
                       return "No printable data found";
                   } catch (Exception e) {
                       return "Payload error: " + e.getMessage();
                   }
+              }
+
+              public static byte[] buildTscTestLabel() {
+                  String tspl =
+                      "SIZE 103 mm, 25 mm\r\n" +
+                      "GAP 3 mm, 0 mm\r\n" +
+                      "SPEED 3\r\n" +
+                      "DENSITY 11\r\n" +
+                      "DIRECTION 1\r\n" +
+                      "REFERENCE 0,0\r\n" +
+                      "CLS\r\n" +
+                      "QRCODE 24,22,L,4,A,0,\"SRV:TEST-499-10\"\r\n" +
+                      "TEXT 155,26,\"3\",0,1,1,\"SHRI RAM VASTRALAYA\"\r\n" +
+                      "TEXT 155,66,\"3\",0,1,1,\"MRP: Rs.499 (10% OFF)\"\r\n" +
+                      "TEXT 155,108,\"2\",0,1,1,\"TSC TE244 LABEL 1: OK\"\r\n" +
+                      "QRCODE 448,22,L,4,A,0,\"SRV:TEST-499-10\"\r\n" +
+                      "TEXT 579,26,\"3\",0,1,1,\"SHRI RAM VASTRALAYA\"\r\n" +
+                      "TEXT 579,66,\"3\",0,1,1,\"MRP: Rs.499 (10% OFF)\"\r\n" +
+                      "TEXT 579,108,\"2\",0,1,1,\"TSC TE244 LABEL 2: OK\"\r\n" +
+                      "PRINT 1,1\r\n";
+                  return tspl.getBytes(StandardCharsets.UTF_8);
+              }
+
+              public static byte[] bitmapToTspl(Bitmap bmp, double widthMm, double heightMm, double gapMm, int density, int threshold, int copies) {
+                  int targetW = (int) Math.round(widthMm * 8.0);
+                  int targetH = (int) Math.round(heightMm * 8.0);
+                  targetW = ((targetW + 7) / 8) * 8;
+                  if (targetW < 8) targetW = 8;
+                  if (targetH < 8) targetH = 8;
+
+                  Bitmap scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true);
+                  int widthBytes = targetW / 8;
+
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try {
+                      String header =
+                          "SIZE " + widthMm + " mm, " + heightMm + " mm\r\n" +
+                          "GAP " + gapMm + " mm, 0 mm\r\n" +
+                          "SPEED 3\r\n" +
+                          "DENSITY " + density + "\r\n" +
+                          "DIRECTION 1\r\n" +
+                          "REFERENCE 0,0\r\n" +
+                          "CLS\r\n" +
+                          "BITMAP 0,0," + widthBytes + "," + targetH + ",0,";
+                      out.write(header.getBytes(StandardCharsets.UTF_8));
+
+                      int[] pixels = new int[targetW * targetH];
+                      scaled.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH);
+                      for (int y = 0; y < targetH; y++) {
+                          for (int xByte = 0; xByte < widthBytes; xByte++) {
+                              // TSPL BITMAP: 1 = white (no dot), 0 = black (burn dot)
+                              int b = 0xFF;
+                              for (int bit = 0; bit < 8; bit++) {
+                                  int x = xByte * 8 + bit;
+                                  int c = pixels[y * targetW + x];
+                                  int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
+                                  if (gray < threshold) {
+                                      b &= ~(1 << (7 - bit));
+                                  }
+                              }
+                              out.write(b);
+                          }
+                      }
+                      String footer = "\r\nPRINT " + copies + ",1\r\n";
+                      out.write(footer.getBytes(StandardCharsets.UTF_8));
+                  } catch (Exception ignored) {}
+                  scaled.recycle();
+                  return out.toByteArray();
               }
 
               public static String writeRawToUsb(Context ctx, String role, byte[] data) {
@@ -460,7 +563,7 @@ jobs:
                       }
 
                       if (reqLine.startsWith("GET ")) {
-                          String okJson = "{\"status\":\"ONLINE\",\"mode\":\"HYBRID\"}";
+                          String okJson = "{\"status\":\"ONLINE\",\"mode\":\"HYBRID_TSPL\"}";
                           String resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + okJson.length() + "\r\n\r\n" + okJson;
                           os.write(resp.getBytes("UTF-8"));
                           os.flush();
@@ -476,7 +579,7 @@ jobs:
                           read += r;
                       }
                       String body = new String(buf, 0, read);
-                      String result = UsbPrinterHelper.processPrintPayload(this, body);
+                      String result = UsbPrinterHelper.processPrintPayload(this, body, reqLine);
                       lastStatus = "Local Print: " + result;
 
                       String respJson = "{\"result\":\"" + result.replace("\"", "'") + "\"}";
@@ -514,7 +617,7 @@ jobs:
                                   if (jobs != null && jobs.length() > 0) {
                                       for (int i = 0; i < jobs.length(); i++) {
                                           String jobStr = jobs.getJSONObject(i).toString();
-                                          String r = UsbPrinterHelper.processPrintPayload(this, jobStr);
+                                          String r = UsbPrinterHelper.processPrintPayload(this, jobStr, "");
                                           lastStatus = "Cloud Print: " + r;
                                       }
                                   } else {
@@ -763,7 +866,7 @@ jobs:
                   root.setPadding(32, 32, 32, 32);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.5 (Hybrid Cloud + Hub)");
+                  title.setText("SRV Print Bridge v1.6 (Hybrid + TSC TSPL)");
                   title.setTextSize(20);
                   title.setTextColor(Color.BLACK);
                   root.addView(title);
@@ -785,10 +888,15 @@ jobs:
                   btnRefresh.setOnClickListener(v -> refreshUsbDevices());
                   root.addView(btnRefresh);
 
-                  Button btnTest = new Button(this);
-                  btnTest.setText("🖨️✂️ TEST PRINT (80MM RECEIPT)");
-                  btnTest.setOnClickListener(v -> new Thread(() -> sendTestPrint("receipt")).start());
-                  root.addView(btnTest);
+                  Button btnTestReceipt = new Button(this);
+                  btnTestReceipt.setText("🖨️✂️ TEST PRINT (80MM RECEIPT)");
+                  btnTestReceipt.setOnClickListener(v -> new Thread(() -> sendTestPrint("receipt")).start());
+                  root.addView(btnTestReceipt);
+
+                  Button btnTestLabel = new Button(this);
+                  btnTestLabel.setText("🏷️ TEST PRINT (TSC LABEL 50x25MM)");
+                  btnTestLabel.setOnClickListener(v -> new Thread(() -> sendTestPrint("label")).start());
+                  root.addView(btnTestLabel);
 
                   Button btnSysPrint = new Button(this);
                   btnSysPrint.setText("⚙️ SYSTEM PRINT SETTINGS");
@@ -910,15 +1018,21 @@ jobs:
               }
 
               private void sendTestPrint(String role) {
-                  String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.5 Hybrid\n   Local + Cloudflare: ACTIVE!\n\n";
-                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                  try {
-                      baos.write(new byte[]{0x1B, 0x40});
-                      baos.write(text.getBytes("UTF-8"));
-                      UsbPrinterHelper.appendFeedAndAutoCut(baos);
-                  } catch (Exception ignored) {}
-                  String res = UsbPrinterHelper.writeRawToUsb(this, role, baos.toByteArray());
-                  runOnUiThread(() -> Toast.makeText(this, "Test (" + role + "): " + res, Toast.LENGTH_LONG).show());
+                  String res;
+                  if ("label".equals(role)) {
+                      res = UsbPrinterHelper.writeRawToUsb(this, "label", UsbPrinterHelper.buildTscTestLabel());
+                  } else {
+                      String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.6 Hybrid\n   Local + Cloudflare: ACTIVE!\n\n";
+                      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                      try {
+                          baos.write(new byte[]{0x1B, 0x40});
+                          baos.write(text.getBytes("UTF-8"));
+                          UsbPrinterHelper.appendFeedAndAutoCut(baos);
+                      } catch (Exception ignored) {}
+                      res = UsbPrinterHelper.writeRawToUsb(this, "receipt", baos.toByteArray());
+                  }
+                  final String finalRes = res;
+                  runOnUiThread(() -> Toast.makeText(this, "Test (" + role + "): " + finalRes, Toast.LENGTH_LONG).show());
               }
 
               @Override
@@ -932,8 +1046,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.5 APK
+      - name: Upload SRV-Print-Bridge v1.6 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.5-APK
+          name: SRV-Print-Bridge-v1.6-APK
           path: app/build/outputs/apk/debug/app-debug.apk
