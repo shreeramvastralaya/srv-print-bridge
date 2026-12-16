@@ -1,3 +1,7 @@
 name = "srv-bridge"
 main = "worker.js"
 compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "SRV_QUEUE"
+id = "4dbe5c24e7234dc3854074344c9953f9"
