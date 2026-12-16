@@ -1,4 +1,4 @@
-name: Build SRV Print Bridge APK
+Name: Build SRV Print Bridge APK
 
 on:
   push:
@@ -21,9 +21,10 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.8 Project
+      - name: Generate SRV Print Bridge v1.9 Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
+          mkdir -p app/src/main/res/xml
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -61,8 +62,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 18
-                  versionName "1.8"
+                  versionCode 19
+                  versionName "1.9"
               }
               buildTypes {
                   release {
@@ -74,6 +75,24 @@ jobs:
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/device_filter.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <!-- Standard USB Printer Class (WISELAP WTP-350UB & Generic ESC/POS) -->
+              <usb-device class="7" />
+              <!-- TSC Auto ID Technology Co., Ltd. (TSC TE244) -->
+              <usb-device vendor-id="4611" />
+              <!-- Common Thermal & USB-Serial Printer VIDs -->
+              <usb-device vendor-id="4070" />
+              <usb-device vendor-id="6790" />
+              <usb-device vendor-id="1659" />
+              <usb-device vendor-id="1027" />
+              <usb-device vendor-id="1155" />
+              <usb-device vendor-id="1046" />
+              <usb-device vendor-id="1921" />
+          </resources>
           EOF
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
@@ -92,7 +111,7 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
-                      android:launchMode="singleTop">
+                      android:launchMode="singleTask">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -100,6 +119,9 @@ jobs:
                       <intent-filter>
                           <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
                       </intent-filter>
+                      <meta-data
+                          android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                          android:resource="@xml/device_filter" />
                   </activity>
               </application>
           </manifest>
@@ -115,6 +137,7 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.IntentFilter;
+          import android.content.SharedPreferences;
           import android.graphics.Bitmap;
           import android.graphics.BitmapFactory;
           import android.graphics.Color;
@@ -174,7 +197,13 @@ jobs:
               private static final int LOCAL_PORT = 8765;
               private static final long FRESH_JOB_MAX_AGE_MS = 45000L; // 45 sec se purana job auto-print nahi hoga
 
+              // Permanent VID:PID Role Storage Keys
+              private static final String PREFS_NAME = "SRV_BRIDGE_SAVED_ROLES";
+              private static final String KEY_SAVED_RECEIPT_VP = "saved_receipt_vid_pid";
+              private static final String KEY_SAVED_LABEL_VP = "saved_label_vid_pid";
+
               private UsbManager usbManager;
+              private SharedPreferences prefs;
               private UsbDevice receiptDevice = null;
               private UsbDevice labelDevice = null;
 
@@ -199,29 +228,40 @@ jobs:
                               UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                               if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && device != null) {
                                   appendLog("✅ USB Permission Granted: " + getDeviceLabel(device));
-                                  promptPrinterRoleDialog(device);
+                                  String vp = getVidPid(device);
+                                  String savedRec = prefs.getString(KEY_SAVED_RECEIPT_VP, "");
+                                  String savedLbl = prefs.getString(KEY_SAVED_LABEL_VP, "");
+
+                                  if (vp.equals(savedRec)) {
+                                      receiptDevice = device;
+                                      appendLog("🔒 AUTO-LOCKED Receipt 80mm -> " + getDeviceLabel(device));
+                                      refreshDeviceUI();
+                                      mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 300);
+                                  } else if (vp.equals(savedLbl)) {
+                                      labelDevice = device;
+                                      appendLog("🔒 AUTO-LOCKED TSC Label -> " + getDeviceLabel(device));
+                                      refreshDeviceUI();
+                                      mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 300);
+                                  } else {
+                                      promptPrinterRoleDialog(device);
+                                  }
                               } else {
                                   appendLog("❌ USB Permission Denied");
                               }
                           }
                       } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
-                          UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                          appendLog("🔌 नया USB डिवाइस जुड़ा");
-                          if (device != null && isPrinterCandidate(device)) {
-                              requestPermissionAndAskRole(device);
-                          } else {
-                              scanAndPromptUnassignedDevices();
-                          }
+                          appendLog("🔌 USB डिवाइस जुड़ा — सेव किए गए प्रिंटर जांच रहे हैं...");
+                          mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 450);
                       } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                           UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                           if (device != null) {
                               if (receiptDevice != null && receiptDevice.getDeviceId() == device.getDeviceId()) {
                                   receiptDevice = null;
-                                  appendLog("⚠️ Receipt 80mm प्रिंटर हटाया गया");
+                                  appendLog("⚠️ Receipt 80mm हटा (VID:PID सेव है, दोबारा लगाते ही जुड़ जाएगा)");
                               }
                               if (labelDevice != null && labelDevice.getDeviceId() == device.getDeviceId()) {
                                   labelDevice = null;
-                                  appendLog("⚠️ TSC Label प्रिंटर हटाया गया");
+                                  appendLog("⚠️ TSC Label हटा (VID:PID सेव है, दोबारा लगाते ही जुड़ जाएगा)");
                               }
                           }
                           refreshDeviceUI();
@@ -232,6 +272,7 @@ jobs:
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
                   usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
 
                   try {
@@ -255,7 +296,22 @@ jobs:
                   startLocalHttpServer();
                   startCloudPollingLoop();
 
-                  mainHandler.postDelayed(this::scanAndPromptUnassignedDevices, 500);
+                  mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 400);
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
+                      appendLog("⚡ Hub Reconnected -> Auto-Binding Saved Printers...");
+                      mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 400);
+                  }
+              }
+
+              private String getVidPid(UsbDevice d) {
+                  if (d == null) return "";
+                  return d.getVendorId() + ":" + d.getProductId();
               }
 
               private void buildUI() {
@@ -267,8 +323,8 @@ jobs:
                   root.setPadding(24, 24, 24, 40);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.8 (Anti-Waste Queue)");
-                  title.setTextSize(19);
+                  title.setText("SRV Print Bridge v1.9 (Auto-Bind + Anti-Waste)");
+                  title.setTextSize(18);
                   title.setTypeface(null, Typeface.BOLD);
                   title.setTextColor(Color.parseColor("#0F172A"));
                   root.addView(title);
@@ -362,7 +418,7 @@ jobs:
                   root.addView(oldCard);
 
                   // Control Buttons
-                  Button btnDetect = makeBtn("🔄 USB प्रिंटर चुनें / बदलें (Detect & Assign)", "#2563EB");
+                  Button btnDetect = makeBtn("🔄 USB प्रिंटर चुनें / बदलें (Detect & Save Role)", "#2563EB");
                   btnDetect.setOnClickListener(v -> showDevicePickerDialog());
                   root.addView(btnDetect);
 
@@ -374,12 +430,13 @@ jobs:
                   btnTestLbl.setOnClickListener(v -> executor.execute(this::sendTestLabel));
                   root.addView(btnTestLbl);
 
-                  Button btnReset = makeBtn("🔌 प्रिंटर असाइनमेंट रीसेट करें", "#475569");
+                  Button btnReset = makeBtn("🔌 प्रिंटर असाइनमेंट रीसेट करें (Forget VID:PID)", "#475569");
                   btnReset.setOnClickListener(v -> {
+                      prefs.edit().clear().apply();
                       receiptDevice = null;
                       labelDevice = null;
                       refreshDeviceUI();
-                      appendLog("🔄 सभी प्रिंटर असाइनमेंट साफ़ किए गए");
+                      appendLog("🔄 सभी सेव किए गए प्रिंटर रोल (VID:PID) साफ़ किए गए");
                   });
                   root.addView(btnReset);
 
@@ -541,12 +598,48 @@ jobs:
                   return name + " (" + d.getVendorId() + ":" + d.getProductId() + " | ID:" + d.getDeviceId() + ")";
               }
 
-              private void scanAndPromptUnassignedDevices() {
+              // Core Auto-Bind Engine: First matches saved VID:PID silently without asking; prompts only for truly unknown printers
+              private synchronized void scanAndAutoBindOrPrompt(boolean silentOnly) {
                   List<UsbDevice> printers = getConnectedPrinters();
                   if (printers.isEmpty()) {
-                      appendLog("ℹ️ कोई USB प्रिंटर नहीं मिला। OTG केबल जांचें।");
+                      if (!silentOnly) appendLog("ℹ️ कोई USB प्रिंटर नहीं मिला। OTG केबल जांचें।");
+                      refreshDeviceUI();
                       return;
                   }
+
+                  String savedRecVp = prefs.getString(KEY_SAVED_RECEIPT_VP, "");
+                  String savedLblVp = prefs.getString(KEY_SAVED_LABEL_VP, "");
+
+                  // Step 1: Silently auto-bind any printer matching saved VID:PID
+                  for (UsbDevice d : printers) {
+                      String vp = getVidPid(d);
+                      if (!savedRecVp.isEmpty() && vp.equals(savedRecVp)) {
+                          if (usbManager.hasPermission(d)) {
+                              if (receiptDevice == null || receiptDevice.getDeviceId() != d.getDeviceId()) {
+                                  receiptDevice = d;
+                                  appendLog("🔒 AUTO-BOUND Receipt 80mm -> " + getDeviceLabel(d));
+                              }
+                          } else {
+                              requestUsbPermissionOnly(d);
+                              return;
+                          }
+                      } else if (!savedLblVp.isEmpty() && vp.equals(savedLblVp)) {
+                          if (usbManager.hasPermission(d)) {
+                              if (labelDevice == null || labelDevice.getDeviceId() != d.getDeviceId()) {
+                                  labelDevice = d;
+                                  appendLog("🔒 AUTO-BOUND TSC Label -> " + getDeviceLabel(d));
+                              }
+                          } else {
+                              requestUsbPermissionOnly(d);
+                              return;
+                          }
+                      }
+                  }
+                  refreshDeviceUI();
+
+                  if (silentOnly) return;
+
+                  // Step 2: Only if an unassigned / new unknown printer is plugged in, prompt for role once
                   for (UsbDevice d : printers) {
                       boolean alreadyAssigned = (receiptDevice != null && receiptDevice.getDeviceId() == d.getDeviceId())
                               || (labelDevice != null && labelDevice.getDeviceId() == d.getDeviceId());
@@ -555,6 +648,12 @@ jobs:
                           break;
                       }
                   }
+              }
+
+              private void requestUsbPermissionOnly(UsbDevice device) {
+                  int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
+                  PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), new Intent(ACTION_USB_PERMISSION), flags);
+                  usbManager.requestPermission(device, pi);
               }
 
               private void showDevicePickerDialog() {
@@ -586,9 +685,7 @@ jobs:
                   if (usbManager.hasPermission(device)) {
                       promptPrinterRoleDialog(device);
                   } else {
-                      int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
-                      PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), new Intent(ACTION_USB_PERMISSION), flags);
-                      usbManager.requestPermission(device, pi);
+                      requestUsbPermissionOnly(device);
                   }
               }
 
@@ -616,24 +713,35 @@ jobs:
                   String roleName = isReceipt ? "🧾 Receipt 80mm (बिल रसीद प्रिंटर)" : "🏷️ TSC Barcode Label (स्टिकर लेबल प्रिंटर)";
                   new AlertDialog.Builder(this)
                           .setTitle("⚠️ डबल कन्फर्मेशन (Double Check)")
-                          .setMessage("डिवाइस: " + getDeviceLabel(device) + "\n\nक्या आप पक्का इस प्रिंटर को:\n👉 " + roleName + "\nपर लॉक करना चाहते हैं?")
+                          .setMessage("डिवाइस: " + getDeviceLabel(device) + "\n\nक्या आप पक्का इस प्रिंटर को:\n👉 " + roleName + "\nपर स्थायी रूप से लॉक करना चाहते हैं?")
                           .setCancelable(false)
-                          .setPositiveButton("✅ हाँ, पक्का लॉक करें", (d, w) -> {
+                          .setPositiveButton("✅ हाँ, स्थायी लॉक करें", (d, w) -> {
+                              String vp = getVidPid(device);
+                              SharedPreferences.Editor ed = prefs.edit();
                               if (isReceipt) {
                                   receiptDevice = device;
+                                  if (vp.equals(prefs.getString(KEY_SAVED_LABEL_VP, ""))) {
+                                      ed.remove(KEY_SAVED_LABEL_VP);
+                                  }
+                                  ed.putString(KEY_SAVED_RECEIPT_VP, vp);
                                   if (labelDevice != null && labelDevice.getDeviceId() == device.getDeviceId()) {
                                       labelDevice = null;
                                   }
-                                  appendLog("🔒 LOCKED: Receipt 80mm -> " + getDeviceLabel(device));
+                                  appendLog("🔒 SAVED & LOCKED: Receipt 80mm -> " + getDeviceLabel(device));
                               } else {
                                   labelDevice = device;
+                                  if (vp.equals(prefs.getString(KEY_SAVED_RECEIPT_VP, ""))) {
+                                      ed.remove(KEY_SAVED_RECEIPT_VP);
+                                  }
+                                  ed.putString(KEY_SAVED_LABEL_VP, vp);
                                   if (receiptDevice != null && receiptDevice.getDeviceId() == device.getDeviceId()) {
                                       receiptDevice = null;
                                   }
-                                  appendLog("🔒 LOCKED: TSC Label -> " + getDeviceLabel(device));
+                                  appendLog("🔒 SAVED & LOCKED: TSC Label -> " + getDeviceLabel(device));
                               }
+                              ed.apply();
                               refreshDeviceUI();
-                              mainHandler.postDelayed(this::scanAndPromptUnassignedDevices, 400);
+                              mainHandler.postDelayed(() -> scanAndAutoBindOrPrompt(false), 350);
                           })
                           .setNegativeButton("🔄 नहीं, बदलें", (d, w) -> promptPrinterRoleDialog(device))
                           .show();
@@ -642,16 +750,26 @@ jobs:
               private void refreshDeviceUI() {
                   mainHandler.post(() -> {
                       ipTxt.setText("Local Wi-Fi IP: " + getLocalIpAddress() + ":" + LOCAL_PORT);
+                      String savedRecVp = prefs.getString(KEY_SAVED_RECEIPT_VP, "");
+                      String savedLblVp = prefs.getString(KEY_SAVED_LABEL_VP, "");
+
                       if (receiptDevice != null) {
                           receiptDevTxt.setText("🧾 Receipt 80mm: ✅ " + getDeviceLabel(receiptDevice));
                           receiptDevTxt.setTextColor(Color.parseColor("#15803D"));
+                      } else if (!savedRecVp.isEmpty()) {
+                          receiptDevTxt.setText("🧾 Receipt 80mm: ⏳ Saved (" + savedRecVp + ") — हब लगाते ही जुड़ेगा");
+                          receiptDevTxt.setTextColor(Color.parseColor("#D97706"));
                       } else {
                           receiptDevTxt.setText("🧾 Receipt 80mm: ❌ Not Assigned");
                           receiptDevTxt.setTextColor(Color.parseColor("#B91C1C"));
                       }
+
                       if (labelDevice != null) {
                           labelDevTxt.setText("🏷️ TSC Barcode Label: ✅ " + getDeviceLabel(labelDevice));
                           labelDevTxt.setTextColor(Color.parseColor("#15803D"));
+                      } else if (!savedLblVp.isEmpty()) {
+                          labelDevTxt.setText("🏷️ TSC Barcode Label: ⏳ Saved (" + savedLblVp + ") — हब लगाते ही जुड़ेगा");
+                          labelDevTxt.setTextColor(Color.parseColor("#D97706"));
                       } else {
                           labelDevTxt.setText("🏷️ TSC Barcode Label: ❌ Not Assigned");
                           labelDevTxt.setTextColor(Color.parseColor("#B91C1C"));
@@ -772,7 +890,6 @@ jobs:
                                   JSONArray jobs = resp.optJSONArray("jobs");
                                   if (jobs != null) {
                                       long nowMs = System.currentTimeMillis();
-                                      // If more than 1 job arrives together, hold older ones in Old Print Queue to avoid paper waste
                                       boolean multipleArrived = jobs.length() > 1;
                                       for (int i = 0; i < jobs.length(); i++) {
                                           JSONObject job = jobs.getJSONObject(i);
@@ -820,6 +937,11 @@ jobs:
               }
 
               private synchronized String executePhysicalPrint(JSONObject job) {
+                  // Ensure saved VID:PID printers are bound before printing even if screen was off
+                  if (receiptDevice == null || labelDevice == null) {
+                      scanAndAutoBindOrPrompt(true);
+                  }
+
                   String printerType = job.optString("printer", "receipt").toLowerCase(Locale.ROOT);
 
                   if ("label".equals(printerType)) {
@@ -1037,8 +1159,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.8 APK
+      - name: Upload SRV-Print-Bridge v1.9 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.8-APK
+          name: SRV-Print-Bridge-v1.9-APK
           path: app/build/outputs/apk/debug/app-debug.apk
