@@ -1,4 +1,4 @@
-Name: Build SRV Print Bridge APK
+name: Build SRV Print Bridge APK
 
 on:
   push:
