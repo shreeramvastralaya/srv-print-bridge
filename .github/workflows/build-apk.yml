@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.7 Project
+      - name: Generate SRV Print Bridge v1.8 Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
 
@@ -61,8 +61,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 17
-                  versionName "1.7"
+                  versionCode 18
+                  versionName "1.8"
               }
               buildTypes {
                   release {
@@ -131,6 +131,7 @@ jobs:
           import android.os.Looper;
           import android.os.PowerManager;
           import android.util.Base64;
+          import android.view.Gravity;
           import android.view.ViewGroup;
           import android.widget.Button;
           import android.widget.LinearLayout;
@@ -171,12 +172,14 @@ jobs:
               private static final String CLOUD_URL = "https://srv-bridge.g-mittal44.workers.dev";
               private static final String SECRET_KEY = "SRV_KURAI_2026";
               private static final int LOCAL_PORT = 8765;
+              private static final long FRESH_JOB_MAX_AGE_MS = 45000L; // 45 sec se purana job auto-print nahi hoga
 
               private UsbManager usbManager;
               private UsbDevice receiptDevice = null;
               private UsbDevice labelDevice = null;
 
-              private TextView ipTxt, cloudStatusTxt, receiptDevTxt, labelDevTxt, logTxt;
+              private TextView ipTxt, cloudStatusTxt, receiptDevTxt, labelDevTxt, logTxt, oldQueueHdrTxt;
+              private LinearLayout oldQueueContainer;
               private final Handler mainHandler = new Handler(Looper.getMainLooper());
               private final ExecutorService executor = Executors.newCachedThreadPool();
               private ServerSocket serverSocket;
@@ -184,6 +187,7 @@ jobs:
               private PowerManager.WakeLock wakeLock;
               private final Set<String> processedJobIds = Collections.synchronizedSet(new HashSet<>());
               private final List<String> logs = new ArrayList<>();
+              private final List<JSONObject> oldPrintQueue = Collections.synchronizedList(new ArrayList<>());
               private boolean dialogShowing = false;
 
               private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
@@ -260,54 +264,104 @@ jobs:
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(28, 28, 28, 40);
+                  root.setPadding(24, 24, 24, 40);
 
                   TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.7 (Smart OTG Lock)");
-                  title.setTextSize(20);
+                  title.setText("SRV Print Bridge v1.8 (Anti-Waste Queue)");
+                  title.setTextSize(19);
                   title.setTypeface(null, Typeface.BOLD);
                   title.setTextColor(Color.parseColor("#0F172A"));
                   root.addView(title);
 
                   ipTxt = new TextView(this);
                   ipTxt.setText("Local Wi-Fi IP: " + getLocalIpAddress() + ":" + LOCAL_PORT);
-                  ipTxt.setTextSize(14);
+                  ipTxt.setTextSize(13);
                   ipTxt.setTextColor(Color.parseColor("#334155"));
-                  ipTxt.setPadding(0, 10, 0, 4);
+                  ipTxt.setPadding(0, 8, 0, 2);
                   root.addView(ipTxt);
 
                   cloudStatusTxt = new TextView(this);
                   cloudStatusTxt.setText("Status: Connecting to Cloudflare...");
-                  cloudStatusTxt.setTextSize(15);
+                  cloudStatusTxt.setTextSize(14);
                   cloudStatusTxt.setTypeface(null, Typeface.BOLD);
                   cloudStatusTxt.setTextColor(Color.parseColor("#16A34A"));
-                  cloudStatusTxt.setPadding(0, 4, 0, 16);
+                  cloudStatusTxt.setPadding(0, 2, 0, 12);
                   root.addView(cloudStatusTxt);
 
+                  // Assigned Printer Status Card
                   LinearLayout card = new LinearLayout(this);
                   card.setOrientation(LinearLayout.VERTICAL);
                   card.setBackgroundColor(Color.WHITE);
-                  card.setPadding(22, 20, 22, 20);
+                  card.setPadding(18, 16, 18, 16);
                   LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                  cardLp.setMargins(0, 0, 0, 18);
+                  cardLp.setMargins(0, 0, 0, 14);
                   card.setLayoutParams(cardLp);
 
                   receiptDevTxt = new TextView(this);
                   receiptDevTxt.setText("🧾 Receipt 80mm: Not Connected");
-                  receiptDevTxt.setTextSize(15);
+                  receiptDevTxt.setTextSize(14);
                   receiptDevTxt.setTypeface(null, Typeface.BOLD);
-                  receiptDevTxt.setPadding(0, 0, 0, 10);
+                  receiptDevTxt.setPadding(0, 0, 0, 8);
                   card.addView(receiptDevTxt);
 
                   labelDevTxt = new TextView(this);
                   labelDevTxt.setText("🏷️ TSC Barcode Label: Not Connected");
-                  labelDevTxt.setTextSize(15);
+                  labelDevTxt.setTextSize(14);
                   labelDevTxt.setTypeface(null, Typeface.BOLD);
                   card.addView(labelDevTxt);
 
                   root.addView(card);
 
+                  // OLD PRINT QUEUE CARD (Manual Print Retry / Delete)
+                  LinearLayout oldCard = new LinearLayout(this);
+                  oldCard.setOrientation(LinearLayout.VERTICAL);
+                  oldCard.setBackgroundColor(Color.parseColor("#FEF3C7"));
+                  oldCard.setPadding(16, 14, 16, 14);
+                  LinearLayout.LayoutParams oldLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  oldLp.setMargins(0, 0, 0, 16);
+                  oldCard.setLayoutParams(oldLp);
+
+                  LinearLayout oldTopRow = new LinearLayout(this);
+                  oldTopRow.setOrientation(LinearLayout.HORIZONTAL);
+                  oldTopRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                  oldQueueHdrTxt = new TextView(this);
+                  oldQueueHdrTxt.setText("📋 Old Print Queue (0)");
+                  oldQueueHdrTxt.setTextSize(15);
+                  oldQueueHdrTxt.setTypeface(null, Typeface.BOLD);
+                  oldQueueHdrTxt.setTextColor(Color.parseColor("#92400E"));
+                  oldQueueHdrTxt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                  oldTopRow.addView(oldQueueHdrTxt);
+
+                  Button btnClearOld = new Button(this);
+                  btnClearOld.setText("🧹 Clear All");
+                  btnClearOld.setTextSize(12);
+                  btnClearOld.setBackgroundColor(Color.parseColor("#B91C1C"));
+                  btnClearOld.setTextColor(Color.WHITE);
+                  btnClearOld.setOnClickListener(v -> {
+                      oldPrintQueue.clear();
+                      renderOldPrintQueueUI();
+                      appendLog("🧹 Old Print Queue साफ़ कर दी गई");
+                  });
+                  oldTopRow.addView(btnClearOld);
+                  oldCard.addView(oldTopRow);
+
+                  TextView oldHint = new TextView(this);
+                  oldHint.setText("45 सेकंड से पुराने या रुके हुए प्रिंट यहाँ रुकेंगे—अपने आप छपकर रोल खराब नहीं करेंगे:");
+                  oldHint.setTextSize(12);
+                  oldHint.setTextColor(Color.parseColor("#78350F"));
+                  oldHint.setPadding(0, 4, 0, 8);
+                  oldCard.addView(oldHint);
+
+                  oldQueueContainer = new LinearLayout(this);
+                  oldQueueContainer.setOrientation(LinearLayout.VERTICAL);
+                  oldCard.addView(oldQueueContainer);
+
+                  root.addView(oldCard);
+
+                  // Control Buttons
                   Button btnDetect = makeBtn("🔄 USB प्रिंटर चुनें / बदलें (Detect & Assign)", "#2563EB");
                   btnDetect.setOnClickListener(v -> showDevicePickerDialog());
                   root.addView(btnDetect);
@@ -320,7 +374,7 @@ jobs:
                   btnTestLbl.setOnClickListener(v -> executor.execute(this::sendTestLabel));
                   root.addView(btnTestLbl);
 
-                  Button btnReset = makeBtn("🧹 प्रिंटर असाइनमेंट रीसेट करें", "#DC2626");
+                  Button btnReset = makeBtn("🔌 प्रिंटर असाइनमेंट रीसेट करें", "#475569");
                   btnReset.setOnClickListener(v -> {
                       receiptDevice = null;
                       labelDevice = null;
@@ -331,22 +385,118 @@ jobs:
 
                   TextView logHdr = new TextView(this);
                   logHdr.setText("📋 Live Activity Log:");
-                  logHdr.setTextSize(14);
+                  logHdr.setTextSize(13);
                   logHdr.setTypeface(null, Typeface.BOLD);
-                  logHdr.setPadding(0, 16, 0, 6);
+                  logHdr.setPadding(0, 12, 0, 6);
                   root.addView(logHdr);
 
                   logTxt = new TextView(this);
                   logTxt.setBackgroundColor(Color.parseColor("#0F172A"));
                   logTxt.setTextColor(Color.parseColor("#E2E8F0"));
                   logTxt.setTextSize(12);
-                  logTxt.setPadding(16, 16, 16, 16);
-                  logTxt.setMinLines(8);
+                  logTxt.setPadding(14, 14, 14, 14);
+                  logTxt.setMinLines(7);
                   root.addView(logTxt);
 
                   sv.addView(root);
                   setContentView(sv);
                   refreshDeviceUI();
+                  renderOldPrintQueueUI();
+              }
+
+              private void addToOldPrintQueue(JSONObject job, String reason) {
+                  try {
+                      job.put("_holdReason", reason);
+                      if (!job.has("_holdTime")) {
+                          String ts = new SimpleDateFormat("dd/MM hh:mm:ss a", Locale.getDefault()).format(new Date());
+                          job.put("_holdTime", ts);
+                      }
+                  } catch (Exception ignored) {}
+                  oldPrintQueue.add(0, job);
+                  if (oldPrintQueue.size() > 25) {
+                      oldPrintQueue.remove(oldPrintQueue.size() - 1);
+                  }
+                  renderOldPrintQueueUI();
+              }
+
+              private void renderOldPrintQueueUI() {
+                  mainHandler.post(() -> {
+                      oldQueueHdrTxt.setText("📋 Old Print Queue (" + oldPrintQueue.size() + ")");
+                      oldQueueContainer.removeAllViews();
+
+                      if (oldPrintQueue.isEmpty()) {
+                          TextView empty = new TextView(this);
+                          empty.setText("✅ कोई पुराना रुका हुआ प्रिंट नहीं है");
+                          empty.setTextSize(13);
+                          empty.setTextColor(Color.parseColor("#166534"));
+                          empty.setPadding(8, 6, 8, 6);
+                          oldQueueContainer.addView(empty);
+                          return;
+                      }
+
+                      for (int i = 0; i < oldPrintQueue.size(); i++) {
+                          final int idx = i;
+                          final JSONObject job = oldPrintQueue.get(i);
+                          String type = job.optString("printer", "receipt").toUpperCase(Locale.ROOT);
+                          String jid = job.optString("jobId", "Bill");
+                          String timeStr = job.optString("_holdTime", "");
+                          String reason = job.optString("_holdReason", "Delayed");
+
+                          LinearLayout row = new LinearLayout(this);
+                          row.setOrientation(LinearLayout.HORIZONTAL);
+                          row.setBackgroundColor(Color.WHITE);
+                          row.setPadding(14, 12, 14, 12);
+                          row.setGravity(Gravity.CENTER_VERTICAL);
+                          LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                                  ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                          rLp.setMargins(0, 0, 0, 8);
+                          row.setLayoutParams(rLp);
+
+                          TextView info = new TextView(this);
+                          info.setText("[" + type + "] " + jid + "\n⏰ " + timeStr + " (" + reason + ")");
+                          info.setTextSize(13);
+                          info.setTypeface(null, Typeface.BOLD);
+                          info.setTextColor(Color.parseColor("#1E293B"));
+                          info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                          row.addView(info);
+
+                          Button btnRetry = new Button(this);
+                          btnRetry.setText("🖨️ Print Retry");
+                          btnRetry.setTextSize(12);
+                          btnRetry.setTypeface(null, Typeface.BOLD);
+                          btnRetry.setBackgroundColor(Color.parseColor("#16A34A"));
+                          btnRetry.setTextColor(Color.WHITE);
+                          btnRetry.setOnClickListener(v -> {
+                              oldPrintQueue.remove(idx);
+                              renderOldPrintQueueUI();
+                              executor.execute(() -> {
+                                  String res = executePhysicalPrint(job);
+                                  if (!"OK".equals(res)) {
+                                      addToOldPrintQueue(job, res);
+                                  }
+                              });
+                          });
+                          row.addView(btnRetry);
+
+                          Button btnDel = new Button(this);
+                          btnDel.setText("❌");
+                          btnDel.setTextSize(13);
+                          btnDel.setBackgroundColor(Color.parseColor("#DC2626"));
+                          btnDel.setTextColor(Color.WHITE);
+                          LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
+                                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                          delLp.setMargins(8, 0, 0, 0);
+                          btnDel.setLayoutParams(delLp);
+                          btnDel.setOnClickListener(v -> {
+                              oldPrintQueue.remove(idx);
+                              renderOldPrintQueueUI();
+                              appendLog("🗑️ पुराना प्रिंट जॉब डिलीट किया गया: " + jid);
+                          });
+                          row.addView(btnDel);
+
+                          oldQueueContainer.addView(row);
+                      }
+                  });
               }
 
               private Button makeBtn(String text, String hexColor) {
@@ -358,7 +508,7 @@ jobs:
                   b.setTypeface(null, Typeface.BOLD);
                   LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                  lp.setMargins(0, 0, 0, 12);
+                  lp.setMargins(0, 0, 0, 10);
                   b.setLayoutParams(lp);
                   return b;
               }
@@ -513,7 +663,7 @@ jobs:
                   String ts = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
                   mainHandler.post(() -> {
                       logs.add(0, "[" + ts + "] " + msg);
-                      if (logs.size() > 18) logs.remove(logs.size() - 1);
+                      if (logs.size() > 16) logs.remove(logs.size() - 1);
                       StringBuilder sb = new StringBuilder();
                       for (String l : logs) sb.append(l).append("\n");
                       logTxt.setText(sb.toString().trim());
@@ -570,7 +720,7 @@ jobs:
                           JSONObject job = new JSONObject(body);
                           if (reqLine.contains("/print/label")) job.put("printer", "label");
                           else if (!job.has("printer")) job.put("printer", "receipt");
-                          String res = processPrintJob(job);
+                          String res = executePhysicalPrint(job);
                           int code = "OK".equals(res) ? 200 : 400;
                           sendHttpResponse(out, code, "{\"result\":\"" + res + "\"}");
                       } else {
@@ -621,12 +771,34 @@ jobs:
                                   JSONObject resp = new JSONObject(sb.toString());
                                   JSONArray jobs = resp.optJSONArray("jobs");
                                   if (jobs != null) {
+                                      long nowMs = System.currentTimeMillis();
+                                      // If more than 1 job arrives together, hold older ones in Old Print Queue to avoid paper waste
+                                      boolean multipleArrived = jobs.length() > 1;
                                       for (int i = 0; i < jobs.length(); i++) {
                                           JSONObject job = jobs.getJSONObject(i);
                                           String jid = job.optString("jobId", "");
                                           if (!jid.isEmpty() && processedJobIds.contains(jid)) continue;
                                           if (!jid.isEmpty()) processedJobIds.add(jid);
-                                          processPrintJob(job);
+
+                                          long queuedAt = job.optLong("queuedAt", 0L);
+                                          long ageMs = (queuedAt > 0L) ? Math.max(0L, nowMs - queuedAt) : 0L;
+
+                                          if (ageMs > FRESH_JOB_MAX_AGE_MS) {
+                                              long sec = ageMs / 1000L;
+                                              appendLog("⏸️ पुराना जॉब (" + sec + "s पुराना) Old Queue में रोका गया");
+                                              addToOldPrintQueue(job, sec + "s पुराना");
+                                              continue;
+                                          }
+                                          if (multipleArrived && i < jobs.length() - 1) {
+                                              appendLog("⏸️ एक साथ आए पुराने जॉब को Old Queue में रखा");
+                                              addToOldPrintQueue(job, "Batch Hold");
+                                              continue;
+                                          }
+
+                                          String res = executePhysicalPrint(job);
+                                          if (!"OK".equals(res)) {
+                                              addToOldPrintQueue(job, res);
+                                          }
                                       }
                                   }
                               } else {
@@ -647,19 +819,19 @@ jobs:
                   });
               }
 
-              private synchronized String processPrintJob(JSONObject job) {
+              private synchronized String executePhysicalPrint(JSONObject job) {
                   String printerType = job.optString("printer", "receipt").toLowerCase(Locale.ROOT);
 
                   if ("label".equals(printerType)) {
                       if (labelDevice == null) {
-                          appendLog("⛔ Label जॉब रोका गया (TSC Label प्रिंटर लॉक नहीं है)");
-                          return "TSC Label Printer Not Assigned";
+                          appendLog("⛔ Label जॉब Old Queue में गया (TSC Label लॉक नहीं)");
+                          return "TSC Label Not Assigned";
                       }
                       return printTsplBitmap(labelDevice, job);
                   } else {
                       if (receiptDevice == null) {
-                          appendLog("⛔ Receipt जॉब रोका गया (Receipt 80mm प्रिंटर लॉक नहीं है)");
-                          return "Receipt 80mm Printer Not Assigned";
+                          appendLog("⛔ Receipt जॉब Old Queue में गया (Receipt 80mm लॉक नहीं)");
+                          return "Receipt 80mm Not Assigned";
                       }
                       return printEscPosBitmap(receiptDevice, job);
                   }
@@ -865,8 +1037,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.7 APK
+      - name: Upload SRV-Print-Bridge v1.8 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.7-APK
+          name: SRV-Print-Bridge-v1.8-APK
           path: app/build/outputs/apk/debug/app-debug.apk
