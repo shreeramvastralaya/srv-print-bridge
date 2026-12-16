@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v1.9 Android Project
+      - name: Generate SRV POS v2.0 Hybrid Cloud + Voice Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 10
-                  versionName "1.9"
+                  versionCode 11
+                  versionName "2.0"
               }
               buildTypes {
                   release {
@@ -208,7 +208,6 @@ jobs:
                           ViewGroup.LayoutParams.MATCH_PARENT,
                           ViewGroup.LayoutParams.MATCH_PARENT));
 
-                  // --- TOP: CONTINUOUS LIVE SCANNER CONTAINER ---
                   scannerContainer = new FrameLayout(this);
                   scannerContainer.setLayoutParams(new LinearLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.36f));
@@ -271,7 +270,6 @@ jobs:
                   scannerContainer.addView(topBar);
                   root.addView(scannerContainer);
 
-                  // --- BOTTOM: POS WEBVIEW ---
                   webView = new WebView(this);
                   webView.setLayoutParams(new LinearLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.64f));
@@ -403,7 +401,6 @@ jobs:
                   } catch (Exception ignored) {}
               }
 
-              // --- SILENT ALWAYS-ON WAKE-WORD ENGINE ("SRV") ---
               private void setSystemBeepMuted(boolean mute) {
                   if (audioManager == null) return;
                   try {
@@ -539,7 +536,6 @@ jobs:
                       if (raw == null) continue;
                       String s = raw.toLowerCase(Locale.ROOT).trim();
 
-                      // Wake-word "SRV" + all common Hindi/English STT variations
                       boolean hasWakeWord = s.contains("srv") || s.contains("s r v") || s.contains("s.r.v") ||
                                             s.contains("एस आर वी") || s.contains("एसआरवी") ||
                                             s.contains("सरवी") || s.contains("सर्वी") || s.contains("सर्व") ||
@@ -547,14 +543,12 @@ jobs:
 
                       if (!hasWakeWord) continue;
 
-                      // --- 1. UNIVERSAL CLOSE (ACTS LIKE CROSS 'X' BUTTON — CHECKED FIRST!) ---
                       boolean hasCloseWord = s.contains("close") || s.contains("clothes") || s.contains("klose") ||
                                              s.contains("stop") || s.contains("band") || s.contains("बंद") ||
                                              s.contains("क्लोज") || s.contains("काटो");
 
                       if (hasCloseWord) {
                           lastVoiceActionTime = now;
-                          // Specific target: Camera
                           if (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन")) {
                               if (isScanning) {
                                   stopContinuousScan();
@@ -562,17 +556,14 @@ jobs:
                               }
                               return;
                           }
-                          // Specific target: Preview
                           if (s.contains("preview") || s.contains("प्रीव्यू")) {
                               webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLOSE_PREVIEW'); }", null);
                               return;
                           }
-                          // Specific target: Records / History
                           if (s.contains("record") || s.contains("history") || s.contains("रिकॉर्ड") || s.contains("हिस्ट्री")) {
                               webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLOSE_RECORDS'); }", null);
                               return;
                           }
-                          // Universal "SRV CLOSE": Closes topmost active popup/modal first, else camera
                           webView.evaluateJavascript(
                               "(function(){ if(typeof closeTopMostOverlay==='function'){ return closeTopMostOverlay(); } return 'NONE'; })()",
                               val -> {
@@ -589,7 +580,6 @@ jobs:
                           return;
                       }
 
-                      // --- 2. OPEN CAMERA / SCANNER ---
                       if (s.contains("camera") || s.contains("scan") || s.contains("scanner") || s.contains("कैमरा") || s.contains("स्कैन")) {
                           lastVoiceActionTime = now;
                           if (!isScanning) checkPermAndStartScan();
@@ -597,7 +587,6 @@ jobs:
                           return;
                       }
 
-                      // --- 3. OPEN PREVIEW ---
                       if (s.contains("preview") || s.contains("प्रीव्यू") || s.contains("दिखाओ") || s.contains("show")) {
                           lastVoiceActionTime = now;
                           if (isScanning) stopContinuousScan();
@@ -605,7 +594,6 @@ jobs:
                           return;
                       }
 
-                      // --- 4. REMOVE / DELETE LAST ITEM ---
                       if (s.contains("item") || s.contains("आइटम") || s.contains("हटाओ") || s.contains("hatao") ||
                           s.contains("delete") || s.contains("remove") || s.contains("डिलीट") || s.contains("cancel") || s.contains("कैंसिल")) {
                           lastVoiceActionTime = now;
@@ -613,21 +601,18 @@ jobs:
                           return;
                       }
 
-                      // --- 5. CLEAR / NEW BILL ---
                       if (s.contains("clear") || s.contains("new") || s.contains("saaf") || s.contains("naya") || s.contains("साफ़") || s.contains("नया")) {
                           lastVoiceActionTime = now;
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('CLEAR'); }", null);
                           return;
                       }
 
-                      // --- 6. RECORDS / HISTORY ---
                       if (s.contains("record") || s.contains("history") || s.contains("रिकॉर्ड") || s.contains("हिस्ट्री")) {
                           lastVoiceActionTime = now;
                           webView.evaluateJavascript("if(typeof onVoiceCommand==='function'){ onVoiceCommand('RECORDS'); }", null);
                           return;
                       }
 
-                      // --- 7. DIRECT PRINT BILL ---
                       if (s.contains("print") || s.contains("okay") || s.contains("ok") ||
                           s.contains("प्रिंट") || s.contains("ओके") || s.contains("निकालो") || s.contains("बिल")) {
                           lastVoiceActionTime = now;
@@ -764,7 +749,7 @@ jobs:
           <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-              <title>SRV POS - DateWise History & Direct Bridge</title>
+              <title>SRV POS v2.0 - Hybrid Cloud & Voice</title>
               <style>
                   * { box-sizing: border-box; }
                   body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
@@ -1076,6 +1061,10 @@ jobs:
               <div id="printBillArea"></div>
 
               <script>
+                  const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
+                  const CLOUD_BRIDGE_URL = 'https://srv-bridge.g-mittal44.workers.dev';
+                  const BRIDGE_SECRET_KEY = 'SRV_KURAI_2026';
+
                   let billData = [];
                   let activeField = 'rate';
                   let typingTimer;
@@ -1653,6 +1642,47 @@ jobs:
                       job.alreadySaved = true;
                   }
 
+                  // --- HYBRID PRINT: 1. LOCAL BRIDGE (127.0.0.1:8765) -> 2. CLOUDFLARE RELAY ---
+                  async function sendJobHybrid(payloadObj, statusEl) {
+                      const bodyStr = JSON.stringify(payloadObj);
+
+                      // Step 1: Try Local Bridge on same device (fast 2.5s timeout)
+                      try {
+                          const ctrl = new AbortController();
+                          const tmr = setTimeout(() => ctrl.abort(), 2500);
+                          const resp = await fetch(LOCAL_BRIDGE_URL + '/print/receipt', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: bodyStr,
+                              signal: ctrl.signal
+                          });
+                          clearTimeout(tmr);
+                          const data = await resp.json();
+                          if (resp.ok && data.result === 'OK') {
+                              return { ok: true, via: 'Local USB Bridge' };
+                          }
+                      } catch (localErr) {
+                          // Local bridge not running on this phone; fall back to Cloudflare Relay
+                      }
+
+                      // Step 2: Send via Cloudflare Workers Relay to OTG Bridge phone
+                      if (statusEl) {
+                          statusEl.innerText = '☁️ Cloud Relay से दूसरे फ़ोन पर प्रिंट भेजा जा रहा है...';
+                      }
+                      const cloudResp = await fetch(CLOUD_BRIDGE_URL + '/push', {
+                          method: 'POST',
+                          headers: {
+                              'Content-Type': 'application/json',
+                              'X-SRV-KEY': BRIDGE_SECRET_KEY
+                          },
+                          body: bodyStr
+                      });
+                      if (!cloudResp.ok) {
+                          throw new Error('Cloud HTTP ' + cloudResp.status);
+                      }
+                      return { ok: true, via: 'Cloudflare Relay' };
+                  }
+
                   async function executeBridgePrint() {
                       if (!pendingJob) return;
                       const btn = document.getElementById('btnConfirmPrint');
@@ -1668,33 +1698,35 @@ jobs:
                       st.innerText = 'SRV Print Bridge से जुड़ रहा है...';
 
                       const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
+                      const jobId = 'POS_' + (pendingJob.billNo || 'RPT') + '_' + Date.now();
+                      const payload = {
+                          jobId: jobId,
+                          printer: 'receipt',
+                          image: currentPreviewUrl,
+                          widthPx: widthPx,
+                          threshold: 165,
+                          cut: true,
+                          extraFeedMm: 20
+                      };
+
                       try {
-                          const resp = await fetch('http://127.0.0.1:8765/print/receipt', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ image: currentPreviewUrl, widthPx: widthPx, threshold: 165, cut: true, extraFeedMm: 20 })
-                          });
-                          const data = await resp.json();
-                          if (resp.ok && data.result === 'OK') {
-                              st.style.background = '#d4edda';
-                              st.style.color = '#155724';
-                              st.innerText = '✅ प्रिंट सफल!';
-                              setTimeout(() => {
-                                  const wasNew = pendingJob && pendingJob.mode === 'new';
-                                  document.getElementById('previewModal').style.display = 'none';
-                                  pendingJob = null;
-                                  if (wasNew) {
-                                      document.getElementById('savedOverlay').style.display = 'flex';
-                                      setTimeout(() => { clearBillData(); resetPrintButton(); }, 1000);
-                                  }
-                              }, 500);
-                          } else {
-                              throw new Error(data.result || 'Printer error');
-                          }
+                          const res = await sendJobHybrid(payload, st);
+                          st.style.background = '#d4edda';
+                          st.style.color = '#155724';
+                          st.innerText = '✅ प्रिंट सफल (' + res.via + ')!';
+                          setTimeout(() => {
+                              const wasNew = pendingJob && pendingJob.mode === 'new';
+                              document.getElementById('previewModal').style.display = 'none';
+                              pendingJob = null;
+                              if (wasNew) {
+                                  document.getElementById('savedOverlay').style.display = 'flex';
+                                  setTimeout(() => { clearBillData(); resetPrintButton(); }, 1000);
+                              }
+                          }, 600);
                       } catch (err) {
                           st.style.background = '#f8d7da';
                           st.style.color = '#721c24';
-                          st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। SRV Print Bridge खोलें और Retry दबाएं।';
+                          st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। इंटरनेट या Print Bridge जांचें।';
                           btn.disabled = false;
                           btn.innerText = '🔄 RETRY PRINT';
                       }
@@ -1826,8 +1858,8 @@ jobs:
       - name: Build SRV POS APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-POS v1.9 APK
+      - name: Upload SRV-POS v2.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v1.9-APK
+          name: SRV-POS-v2.0-APK
           path: app/build/outputs/apk/debug/app-debug.apk
