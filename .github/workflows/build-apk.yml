@@ -3,7 +3,7 @@ name: Build SRV Print Bridge APK
 on:
   push:
     paths:
-      - '.github/workflows/build-apk.yml'
+      - '.github/workflows/build-bridge-apk.yml'
   workflow_dispatch:
 
 jobs:
@@ -21,10 +21,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV Print Bridge v1.6 Hybrid TSPL Project
+      - name: Generate SRV Print Bridge v1.7 Project
         run: |
           mkdir -p app/src/main/java/com/srv/bridge
-          mkdir -p app/src/main/res/xml
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -62,8 +61,8 @@ jobs:
                   applicationId "com.srv.bridge"
                   minSdk 24
                   targetSdk 34
-                  versionCode 7
-                  versionName "1.6"
+                  versionCode 17
+                  versionName "1.7"
               }
               buildTypes {
                   release {
@@ -75,39 +74,21 @@ jobs:
                   targetCompatibility JavaVersion.VERSION_17
               }
           }
-          dependencies {}
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/device_filter.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <usb-device />
-          </resources>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/printservice.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <print-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:vendor="Shri Ram Vastralaya" />
           EOF
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:name="android.hardware.usb.host" android:required="false" />
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-feature android:name="android.hardware.usb.host" android:required="false" />
-
               <application
                   android:label="SRV Print Bridge"
                   android:allowBackup="true"
                   android:usesCleartextTraffic="true"
-                  android:theme="@android:style/Theme.Material.Light">
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -119,731 +100,129 @@ jobs:
                       <intent-filter>
                           <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
                       </intent-filter>
-                      <meta-data
-                          android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
-                          android:resource="@xml/device_filter" />
                   </activity>
-
-                  <service
-                      android:name=".BridgeBackgroundService"
-                      android:enabled="true"
-                      android:exported="false"
-                      android:foregroundServiceType="dataSync" />
-
-                  <service
-                      android:name=".SrvPrintService"
-                      android:label="SRV Thermal Printer"
-                      android:permission="android.permission.BIND_PRINT_SERVICE"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.printservice.PrintService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.printservice"
-                          android:resource="@xml/printservice" />
-                  </service>
               </application>
           </manifest>
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/srv/bridge/UsbPrinterHelper.java
-          package com.srv.bridge;
-
-          import android.content.Context;
-          import android.content.SharedPreferences;
-          import android.graphics.Bitmap;
-          import android.graphics.BitmapFactory;
-          import android.graphics.Color;
-          import android.hardware.usb.UsbConstants;
-          import android.hardware.usb.UsbDevice;
-          import android.hardware.usb.UsbDeviceConnection;
-          import android.hardware.usb.UsbEndpoint;
-          import android.hardware.usb.UsbInterface;
-          import android.hardware.usb.UsbManager;
-          import android.util.Base64;
-          import org.json.JSONObject;
-          import java.io.ByteArrayOutputStream;
-          import java.nio.charset.StandardCharsets;
-          import java.util.HashMap;
-          import java.util.HashSet;
-          import java.util.Set;
-
-          public class UsbPrinterHelper {
-              private static final String PREFS = "srv_bridge_prefs";
-              private static final Set<String> processedJobs = new HashSet<>();
-
-              public static void setPrinterRole(Context ctx, String role, UsbDevice device) {
-                  SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-                  String key = device.getVendorId() + ":" + device.getProductId();
-                  sp.edit().putString("role_" + role, key).apply();
-              }
-
-              public static String getSavedRoleKey(Context ctx, String role) {
-                  return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("role_" + role, "");
-              }
-
-              public static UsbDevice getDeviceForRole(Context ctx, String role) {
-                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
-                  HashMap<String, UsbDevice> map = mgr.getDeviceList();
-                  if (map == null || map.isEmpty()) return null;
-
-                  String targetKey = getSavedRoleKey(ctx, role);
-                  if (!targetKey.isEmpty()) {
-                      for (UsbDevice d : map.values()) {
-                          String k = d.getVendorId() + ":" + d.getProductId();
-                          if (k.equals(targetKey)) return d;
-                      }
-                  }
-                  if ("label".equals(role)) {
-                      for (UsbDevice d : map.values()) {
-                          if (d.getVendorId() == 4611) return d;
-                      }
-                  }
-                  return map.values().iterator().next();
-              }
-
-              public static synchronized String processPrintPayload(Context ctx, String body) {
-                  return processPrintPayload(ctx, body, "");
-              }
-
-              public static synchronized String processPrintPayload(Context ctx, String body, String reqPath) {
-                  try {
-                      JSONObject json = new JSONObject(body);
-                      String jobId = json.optString("jobId", "");
-                      if (!jobId.isEmpty()) {
-                          if (processedJobs.contains(jobId)) return "Duplicate skipped";
-                          processedJobs.add(jobId);
-                          if (processedJobs.size() > 200) processedJobs.clear();
-                      }
-
-                      String role = json.optString("printer", "");
-                      if (role.isEmpty()) {
-                          role = (reqPath != null && reqPath.contains("/label")) ? "label" : "receipt";
-                      }
-
-                      if (json.has("tspl")) {
-                          byte[] raw = json.getString("tspl").getBytes(StandardCharsets.UTF_8);
-                          return writeRawToUsb(ctx, "label", raw);
-                      } else if (json.has("rawBase64")) {
-                          byte[] raw = Base64.decode(json.getString("rawBase64"), Base64.DEFAULT);
-                          return writeRawToUsb(ctx, role, raw);
-                      } else if (json.has("image")) {
-                          String imgStr = json.getString("image");
-                          if (imgStr.contains(",")) imgStr = imgStr.substring(imgStr.indexOf(",") + 1);
-                          byte[] imgBytes = Base64.decode(imgStr, Base64.DEFAULT);
-                          Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
-                          if (bmp == null) return "Failed to decode image";
-
-                          if ("label".equals(role)) {
-                              double widthMm = json.optDouble("widthMm", 103.0);
-                              double heightMm = json.optDouble("heightMm", 25.0);
-                              double gapMm = json.optDouble("gapMm", 3.0);
-                              int density = json.optInt("density", 11);
-                              int threshold = json.optInt("threshold", 170);
-                              int copies = Math.max(1, json.optInt("copies", 1));
-                              byte[] tspl = bitmapToTspl(bmp, widthMm, heightMm, gapMm, density, threshold, copies);
-                              bmp.recycle();
-                              return writeRawToUsb(ctx, "label", tspl);
-                          } else {
-                              int widthPx = json.optInt("widthPx", 576);
-                              int threshold = json.optInt("threshold", 165);
-                              byte[] escpos = bitmapToEscPos(bmp, widthPx, threshold);
-                              bmp.recycle();
-                              return writeRawToUsb(ctx, "receipt", escpos);
-                          }
-                      } else if (json.has("text")) {
-                          if ("label".equals(role)) {
-                              String t = json.getString("text").replace("\"", "'");
-                              String tsplCmd = "SIZE 103 mm, 25 mm\r\nGAP 3 mm, 0 mm\r\nDIRECTION 1\r\nDENSITY 11\r\nCLS\r\nTEXT 30,40,\"3\",0,1,1,\"" + t + "\"\r\nPRINT 1,1\r\n";
-                              return writeRawToUsb(ctx, "label", tsplCmd.getBytes(StandardCharsets.UTF_8));
-                          }
-                          ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                          baos.write(new byte[]{0x1B, 0x40});
-                          baos.write(json.getString("text").getBytes(StandardCharsets.UTF_8));
-                          appendFeedAndAutoCut(baos);
-                          return writeRawToUsb(ctx, "receipt", baos.toByteArray());
-                      }
-                      return "No printable data found";
-                  } catch (Exception e) {
-                      return "Payload error: " + e.getMessage();
-                  }
-              }
-
-              public static byte[] buildTscTestLabel() {
-                  String tspl =
-                      "SIZE 103 mm, 25 mm\r\n" +
-                      "GAP 3 mm, 0 mm\r\n" +
-                      "SPEED 3\r\n" +
-                      "DENSITY 11\r\n" +
-                      "DIRECTION 1\r\n" +
-                      "REFERENCE 0,0\r\n" +
-                      "CLS\r\n" +
-                      "QRCODE 24,22,L,4,A,0,\"SRV:TEST-499-10\"\r\n" +
-                      "TEXT 155,26,\"3\",0,1,1,\"SHRI RAM VASTRALAYA\"\r\n" +
-                      "TEXT 155,66,\"3\",0,1,1,\"MRP: Rs.499 (10% OFF)\"\r\n" +
-                      "TEXT 155,108,\"2\",0,1,1,\"TSC TE244 LABEL 1: OK\"\r\n" +
-                      "QRCODE 448,22,L,4,A,0,\"SRV:TEST-499-10\"\r\n" +
-                      "TEXT 579,26,\"3\",0,1,1,\"SHRI RAM VASTRALAYA\"\r\n" +
-                      "TEXT 579,66,\"3\",0,1,1,\"MRP: Rs.499 (10% OFF)\"\r\n" +
-                      "TEXT 579,108,\"2\",0,1,1,\"TSC TE244 LABEL 2: OK\"\r\n" +
-                      "PRINT 1,1\r\n";
-                  return tspl.getBytes(StandardCharsets.UTF_8);
-              }
-
-              public static byte[] bitmapToTspl(Bitmap bmp, double widthMm, double heightMm, double gapMm, int density, int threshold, int copies) {
-                  int targetW = (int) Math.round(widthMm * 8.0);
-                  int targetH = (int) Math.round(heightMm * 8.0);
-                  targetW = ((targetW + 7) / 8) * 8;
-                  if (targetW < 8) targetW = 8;
-                  if (targetH < 8) targetH = 8;
-
-                  Bitmap scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true);
-                  int widthBytes = targetW / 8;
-
-                  ByteArrayOutputStream out = new ByteArrayOutputStream();
-                  try {
-                      String header =
-                          "SIZE " + widthMm + " mm, " + heightMm + " mm\r\n" +
-                          "GAP " + gapMm + " mm, 0 mm\r\n" +
-                          "SPEED 3\r\n" +
-                          "DENSITY " + density + "\r\n" +
-                          "DIRECTION 1\r\n" +
-                          "REFERENCE 0,0\r\n" +
-                          "CLS\r\n" +
-                          "BITMAP 0,0," + widthBytes + "," + targetH + ",0,";
-                      out.write(header.getBytes(StandardCharsets.UTF_8));
-
-                      int[] pixels = new int[targetW * targetH];
-                      scaled.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH);
-                      for (int y = 0; y < targetH; y++) {
-                          for (int xByte = 0; xByte < widthBytes; xByte++) {
-                              // TSPL BITMAP: 1 = white (no dot), 0 = black (burn dot)
-                              int b = 0xFF;
-                              for (int bit = 0; bit < 8; bit++) {
-                                  int x = xByte * 8 + bit;
-                                  int c = pixels[y * targetW + x];
-                                  int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
-                                  if (gray < threshold) {
-                                      b &= ~(1 << (7 - bit));
-                                  }
-                              }
-                              out.write(b);
-                          }
-                      }
-                      String footer = "\r\nPRINT " + copies + ",1\r\n";
-                      out.write(footer.getBytes(StandardCharsets.UTF_8));
-                  } catch (Exception ignored) {}
-                  scaled.recycle();
-                  return out.toByteArray();
-              }
-
-              public static String writeRawToUsb(Context ctx, String role, byte[] data) {
-                  UsbManager mgr = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
-                  UsbDevice device = getDeviceForRole(ctx, role);
-                  if (device == null) return "No USB printer connected";
-                  if (!mgr.hasPermission(device)) return "USB permission not granted for " + role;
-
-                  UsbInterface targetIntf = null;
-                  UsbEndpoint outEp = null;
-                  for (int i = 0; i < device.getInterfaceCount(); i++) {
-                      UsbInterface intf = device.getInterface(i);
-                      for (int j = 0; j < intf.getEndpointCount(); j++) {
-                          UsbEndpoint ep = intf.getEndpoint(j);
-                          if (ep.getDirection() == UsbConstants.USB_DIR_OUT &&
-                              ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                              targetIntf = intf;
-                              outEp = ep;
-                              break;
-                          }
-                      }
-                      if (outEp != null) break;
-                  }
-                  if (outEp == null) return "No bulk OUT endpoint found";
-
-                  UsbDeviceConnection conn = mgr.openDevice(device);
-                  if (conn == null) return "Failed to open USB device";
-                  try {
-                      conn.claimInterface(targetIntf, true);
-                      int offset = 0;
-                      int chunk = 4096;
-                      while (offset < data.length) {
-                          int len = Math.min(chunk, data.length - offset);
-                          byte[] slice = new byte[len];
-                          System.arraycopy(data, offset, slice, 0, len);
-                          int sent = conn.bulkTransfer(outEp, slice, len, 5000);
-                          if (sent < 0) return "USB write failed";
-                          offset += len;
-                      }
-                      return "OK";
-                  } finally {
-                      conn.releaseInterface(targetIntf);
-                      conn.close();
-                  }
-              }
-
-              public static Bitmap trimBottomWhitespace(Bitmap bmp) {
-                  int w = bmp.getWidth();
-                  int h = bmp.getHeight();
-                  int[] row = new int[w];
-                  int lastNonWhite = -1;
-                  for (int y = h - 1; y >= 0; y--) {
-                      bmp.getPixels(row, 0, w, 0, y, w, 1);
-                      for (int x = 0; x < w; x++) {
-                          int c = row[x];
-                          int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
-                          if (gray < 240) {
-                              lastNonWhite = y;
-                              break;
-                          }
-                      }
-                      if (lastNonWhite != -1) break;
-                  }
-                  if (lastNonWhite == -1) return null;
-                  int newH = Math.min(h, lastNonWhite + 24);
-                  return Bitmap.createBitmap(bmp, 0, 0, w, newH);
-              }
-
-              public static void appendFeedAndAutoCut(ByteArrayOutputStream out) {
-                  out.write(0x1B); out.write(0x64); out.write(0x06);
-                  out.write(0x1D); out.write(0x56); out.write(0x42); out.write(0x14);
-              }
-
-              public static byte[] bitmapToEscPos(Bitmap bmp, int targetWidth, int threshold) {
-                  int w = targetWidth;
-                  int h = (int) ((double) bmp.getHeight() * w / bmp.getWidth());
-                  if (h < 1) h = 1;
-                  Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
-                  int widthBytes = (w + 7) / 8;
-
-                  ByteArrayOutputStream out = new ByteArrayOutputStream();
-                  out.write(0x1B); out.write(0x40);
-                  out.write(0x1D); out.write(0x76); out.write(0x30); out.write(0x00);
-                  out.write(widthBytes & 0xFF);
-                  out.write((widthBytes >> 8) & 0xFF);
-                  out.write(h & 0xFF);
-                  out.write((h >> 8) & 0xFF);
-
-                  int[] pixels = new int[w * h];
-                  scaled.getPixels(pixels, 0, w, 0, 0, w, h);
-                  for (int y = 0; y < h; y++) {
-                      for (int xByte = 0; xByte < widthBytes; xByte++) {
-                          int b = 0;
-                          for (int bit = 0; bit < 8; bit++) {
-                              int x = xByte * 8 + bit;
-                              if (x < w) {
-                                  int c = pixels[y * w + x];
-                                  int gray = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000;
-                                  if (gray < threshold) b |= (1 << (7 - bit));
-                              }
-                          }
-                          out.write(b);
-                      }
-                  }
-                  appendFeedAndAutoCut(out);
-                  return out.toByteArray();
-              }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/srv/bridge/BridgeBackgroundService.java
-          package com.srv.bridge;
-
-          import android.app.Notification;
-          import android.app.NotificationChannel;
-          import android.app.NotificationManager;
-          import android.app.Service;
-          import android.content.Context;
-          import android.content.Intent;
-          import android.net.wifi.WifiManager;
-          import android.os.Build;
-          import android.os.IBinder;
-          import android.os.PowerManager;
-          import org.json.JSONArray;
-          import org.json.JSONObject;
-          import java.io.BufferedReader;
-          import java.io.InputStream;
-          import java.io.InputStreamReader;
-          import java.io.OutputStream;
-          import java.net.HttpURLConnection;
-          import java.net.InetSocketAddress;
-          import java.net.ServerSocket;
-          import java.net.Socket;
-          import java.net.URL;
-
-          public class BridgeBackgroundService extends Service {
-              public static final String CLOUD_URL = "https://srv-bridge.g-mittal44.workers.dev";
-              public static final String SECRET_KEY = "SRV_KURAI_2026";
-              public static volatile String lastStatus = "Starting Hybrid Bridge...";
-              private volatile boolean running = false;
-              private ServerSocket serverSocket;
-              private PowerManager.WakeLock wakeLock;
-              private WifiManager.WifiLock wifiLock;
-
-              @Override
-              public void onCreate() {
-                  super.onCreate();
-                  startForegroundNotification();
-                  acquireLocks();
-                  running = true;
-                  startLocalHttpServer();
-                  startCloudPoller();
-              }
-
-              private void startForegroundNotification() {
-                  String channelId = "srv_bridge_channel";
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      NotificationChannel ch = new NotificationChannel(
-                              channelId, "SRV Print Bridge Service", NotificationManager.IMPORTANCE_LOW);
-                      NotificationManager nm = getSystemService(NotificationManager.class);
-                      if (nm != null) nm.createNotificationChannel(ch);
-                  }
-                  Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                          ? new Notification.Builder(this, channelId)
-                          : new Notification.Builder(this);
-                  Notification notif = nb.setContentTitle("SRV Print Bridge Active")
-                          .setContentText("Listening on Local Wi-Fi (8765) & Cloudflare")
-                          .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                          .build();
-                  startForeground(101, notif);
-              }
-
-              private void acquireLocks() {
-                  try {
-                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                      if (pm != null) {
-                          wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SRVBridge::WakeLock");
-                          wakeLock.acquire();
-                      }
-                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                      if (wm != null) {
-                          wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SRVBridge::WifiLock");
-                          wifiLock.acquire();
-                      }
-                  } catch (Exception ignored) {}
-              }
-
-              private void startLocalHttpServer() {
-                  new Thread(() -> {
-                      try {
-                          serverSocket = new ServerSocket();
-                          serverSocket.setReuseAddress(true);
-                          serverSocket.bind(new InetSocketAddress("0.0.0.0", 8765));
-                          while (running) {
-                              Socket client = serverSocket.accept();
-                              new Thread(() -> handleClient(client)).start();
-                          }
-                      } catch (Exception e) {
-                          lastStatus = "Local Server Error: " + e.getMessage();
-                      }
-                  }).start();
-              }
-
-              private void handleClient(Socket client) {
-                  try {
-                      InputStream is = client.getInputStream();
-                      BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
-                      String reqLine = reader.readLine();
-                      if (reqLine == null) { client.close(); return; }
-
-                      int contentLen = 0;
-                      String line;
-                      while ((line = reader.readLine()) != null && !line.isEmpty()) {
-                          if (line.toLowerCase().startsWith("content-length:")) {
-                              contentLen = Integer.parseInt(line.substring(15).trim());
-                          }
-                      }
-
-                      OutputStream os = client.getOutputStream();
-                      if (reqLine.startsWith("OPTIONS")) {
-                          String cors = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-SRV-KEY\r\nContent-Length: 0\r\n\r\n";
-                          os.write(cors.getBytes("UTF-8"));
-                          os.flush();
-                          client.close();
-                          return;
-                      }
-
-                      if (reqLine.startsWith("GET ")) {
-                          String okJson = "{\"status\":\"ONLINE\",\"mode\":\"HYBRID_TSPL\"}";
-                          String resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + okJson.length() + "\r\n\r\n" + okJson;
-                          os.write(resp.getBytes("UTF-8"));
-                          os.flush();
-                          client.close();
-                          return;
-                      }
-
-                      char[] buf = new char[contentLen];
-                      int read = 0;
-                      while (read < contentLen) {
-                          int r = reader.read(buf, read, contentLen - read);
-                          if (r == -1) break;
-                          read += r;
-                      }
-                      String body = new String(buf, 0, read);
-                      String result = UsbPrinterHelper.processPrintPayload(this, body, reqLine);
-                      lastStatus = "Local Print: " + result;
-
-                      String respJson = "{\"result\":\"" + result.replace("\"", "'") + "\"}";
-                      byte[] respBytes = respJson.getBytes("UTF-8");
-                      String httpResp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + respBytes.length + "\r\n\r\n";
-                      os.write(httpResp.getBytes("UTF-8"));
-                      os.write(respBytes);
-                      os.flush();
-                      client.close();
-                  } catch (Exception e) {
-                      try { client.close(); } catch (Exception ignored) {}
-                  }
-              }
-
-              private void startCloudPoller() {
-                  new Thread(() -> {
-                      while (running) {
-                          try {
-                              URL url = new URL(CLOUD_URL + "/fetch");
-                              HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                              conn.setRequestMethod("GET");
-                              conn.setRequestProperty("X-SRV-KEY", SECRET_KEY);
-                              conn.setConnectTimeout(4000);
-                              conn.setReadTimeout(4000);
-
-                              if (conn.getResponseCode() == 200) {
-                                  BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
-                                  StringBuilder sb = new StringBuilder();
-                                  String ln;
-                                  while ((ln = br.readLine()) != null) sb.append(ln);
-                                  br.close();
-
-                                  JSONObject res = new JSONObject(sb.toString());
-                                  JSONArray jobs = res.optJSONArray("jobs");
-                                  if (jobs != null && jobs.length() > 0) {
-                                      for (int i = 0; i < jobs.length(); i++) {
-                                          String jobStr = jobs.getJSONObject(i).toString();
-                                          String r = UsbPrinterHelper.processPrintPayload(this, jobStr, "");
-                                          lastStatus = "Cloud Print: " + r;
-                                      }
-                                  } else {
-                                      lastStatus = "Cloud Connected (Ready)";
-                                  }
-                              }
-                              conn.disconnect();
-                          } catch (Exception e) {
-                              lastStatus = "Local Mode (Cloud Offline)";
-                          }
-                          try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-                      }
-                  }).start();
-              }
-
-              @Override
-              public int onStartCommand(Intent intent, int flags, int startId) {
-                  return START_STICKY;
-              }
-
-              @Override
-              public void onDestroy() {
-                  running = false;
-                  try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-                  try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
-                  try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
-                  super.onDestroy();
-              }
-
-              @Override
-              public IBinder onBind(Intent intent) { return null; }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/srv/bridge/SrvPrintService.java
-          package com.srv.bridge;
-
-          import android.graphics.Bitmap;
-          import android.graphics.Canvas;
-          import android.graphics.Color;
-          import android.graphics.pdf.PdfRenderer;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.os.ParcelFileDescriptor;
-          import android.print.PrintAttributes;
-          import android.print.PrinterCapabilitiesInfo;
-          import android.print.PrinterId;
-          import android.print.PrinterInfo;
-          import android.printservice.PrintJob;
-          import android.printservice.PrintService;
-          import android.printservice.PrinterDiscoverySession;
-          import android.widget.Toast;
-          import java.io.File;
-          import java.io.FileInputStream;
-          import java.io.FileOutputStream;
-          import java.util.Collections;
-          import java.util.List;
-
-          public class SrvPrintService extends PrintService {
-
-              private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
-              private PrinterInfo buildPrinterInfo() {
-                  PrinterId id = generatePrinterId("srv_thermal_80mm");
-                  PrintAttributes.MediaSize roll80 = new PrintAttributes.MediaSize(
-                          "SRV_ROLL_80MM", "80mm Thermal Roll", 3150, 11800);
-                  PrintAttributes.Resolution res = new PrintAttributes.Resolution(
-                          "SRV_203DPI", "203 DPI", 203, 203);
-
-                  PrinterCapabilitiesInfo caps = new PrinterCapabilitiesInfo.Builder(id)
-                          .addMediaSize(roll80, true)
-                          .addMediaSize(PrintAttributes.MediaSize.ISO_A4, false)
-                          .addResolution(res, true)
-                          .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME,
-                                  PrintAttributes.COLOR_MODE_MONOCHROME)
-                          .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                          .build();
-
-                  return new PrinterInfo.Builder(
-                          id, "SRV Thermal Printer (80mm)", PrinterInfo.STATUS_IDLE)
-                          .setDescription("Direct USB OTG Thermal Printer")
-                          .setCapabilities(caps)
-                          .build();
-              }
-
-              @Override
-              protected PrinterDiscoverySession onCreatePrinterDiscoverySession() {
-                  return new PrinterDiscoverySession() {
-                      @Override
-                      public void onStartPrinterDiscovery(List<PrinterId> priorityList) {
-                          addPrinters(Collections.singletonList(buildPrinterInfo()));
-                      }
-                      @Override public void onStopPrinterDiscovery() {}
-                      @Override
-                      public void onValidatePrinters(List<PrinterId> printerIds) {
-                          addPrinters(Collections.singletonList(buildPrinterInfo()));
-                      }
-                      @Override
-                      public void onStartPrinterStateTracking(PrinterId printerId) {
-                          addPrinters(Collections.singletonList(buildPrinterInfo()));
-                      }
-                      @Override public void onStopPrinterStateTracking(PrinterId printerId) {}
-                      @Override public void onDestroy() {}
-                  };
-              }
-
-              @Override
-              protected void onPrintJobQueued(PrintJob printJob) {
-                  printJob.start();
-                  Toast.makeText(this, "🖨️ SRV Printing started...", Toast.LENGTH_SHORT).show();
-
-                  final ParcelFileDescriptor pfd = printJob.getDocument().getData();
-                  if (pfd == null) {
-                      printJob.fail("Empty print document");
-                      return;
-                  }
-
-                  new Thread(() -> {
-                      File tempPdf = new File(getCacheDir(), "srv_job_" + System.currentTimeMillis() + ".pdf");
-                      String result = "OK";
-                      try {
-                          try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
-                               FileOutputStream fos = new FileOutputStream(tempPdf)) {
-                              byte[] buf = new byte[8192];
-                              int n;
-                              while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
-                          } finally {
-                              try { pfd.close(); } catch (Exception ignored) {}
-                          }
-
-                          ParcelFileDescriptor seekablePfd = ParcelFileDescriptor.open(
-                                  tempPdf, ParcelFileDescriptor.MODE_READ_ONLY);
-                          PdfRenderer renderer = new PdfRenderer(seekablePfd);
-
-                          for (int i = 0; i < renderer.getPageCount(); i++) {
-                              PdfRenderer.Page page = renderer.openPage(i);
-                              int targetW = 576;
-                              int targetH = Math.max(1, (int) ((double) page.getHeight() * targetW / page.getWidth()));
-                              Bitmap bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
-                              Canvas c = new Canvas(bmp);
-                              c.drawColor(Color.WHITE);
-                              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
-                              page.close();
-
-                              Bitmap trimmed = UsbPrinterHelper.trimBottomWhitespace(bmp);
-                              bmp.recycle();
-                              if (trimmed != null) {
-                                  byte[] escpos = UsbPrinterHelper.bitmapToEscPos(trimmed, 576, 175);
-                                  trimmed.recycle();
-                                  result = UsbPrinterHelper.writeRawToUsb(SrvPrintService.this, "receipt", escpos);
-                                  if (!"OK".equals(result)) break;
-                              }
-                          }
-                          renderer.close();
-                          seekablePfd.close();
-                      } catch (Exception e) {
-                          result = "Print error: " + e.getMessage();
-                      } finally {
-                          if (tempPdf.exists()) tempPdf.delete();
-                      }
-
-                      final String finalRes = result;
-                      mainHandler.post(() -> {
-                          if ("OK".equals(finalRes)) {
-                              printJob.complete();
-                              Toast.makeText(SrvPrintService.this, "✅ SRV Print Complete!", Toast.LENGTH_SHORT).show();
-                          } else {
-                              printJob.fail(finalRes);
-                              Toast.makeText(SrvPrintService.this, "❌ SRV Print Failed: " + finalRes, Toast.LENGTH_LONG).show();
-                          }
-                      });
-                  }).start();
-              }
-
-              @Override
-              protected void onRequestCancelPrintJob(PrintJob printJob) {
-                  printJob.cancel();
-              }
-          }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/srv/bridge/MainActivity.java
           package com.srv.bridge;
 
           import android.app.Activity;
+          import android.app.AlertDialog;
           import android.app.PendingIntent;
           import android.content.BroadcastReceiver;
           import android.content.Context;
           import android.content.Intent;
           import android.content.IntentFilter;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.hardware.usb.UsbConstants;
           import android.hardware.usb.UsbDevice;
+          import android.hardware.usb.UsbDeviceConnection;
+          import android.hardware.usb.UsbEndpoint;
+          import android.hardware.usb.UsbInterface;
           import android.hardware.usb.UsbManager;
-          import android.net.wifi.WifiInfo;
-          import android.net.wifi.WifiManager;
           import android.os.Build;
           import android.os.Bundle;
           import android.os.Handler;
           import android.os.Looper;
-          import android.provider.Settings;
+          import android.os.PowerManager;
+          import android.util.Base64;
+          import android.view.Gravity;
+          import android.view.ViewGroup;
           import android.widget.Button;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
           import android.widget.Toast;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
           import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.Inet4Address;
+          import java.net.InetAddress;
+          import java.net.NetworkInterface;
+          import java.net.ServerSocket;
+          import java.net.Socket;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Date;
           import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Set;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
 
           public class MainActivity extends Activity {
               private static final String ACTION_USB_PERMISSION = "com.srv.bridge.USB_PERMISSION";
+              private static final String CLOUD_URL = "https://srv-bridge.g-mittal44.workers.dev";
+              private static final String SECRET_KEY = "SRV_KURAI_2026";
+              private static final int LOCAL_PORT = 8765;
+
               private UsbManager usbManager;
-              private LinearLayout deviceListLayout;
-              private TextView statusTv;
-              private final Handler uiHandler = new Handler(Looper.getMainLooper());
+              private UsbDevice receiptDevice = null;
+              private UsbDevice labelDevice = null;
+              private UsbDevice pendingPromptDevice = null;
+
+              private TextView ipTxt, cloudStatusTxt, receiptDevTxt, labelDevTxt, logTxt;
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private final ExecutorService executor = Executors.newCachedThreadPool();
+              private ServerSocket serverSocket;
+              private volatile boolean running = true;
+              private PowerManager.WakeLock wakeLock;
+              private final Set<String> processedJobIds = Collections.synchronizedSet(new HashSet<>());
+              private final List<String> logs = new ArrayList<>();
+              private boolean dialogShowing = false;
 
               private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
                   @Override
                   public void onReceive(Context context, Intent intent) {
                       String action = intent.getAction();
                       if (ACTION_USB_PERMISSION.equals(action)) {
-                          boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                          Toast.makeText(context, granted ? "✅ USB Permission Granted!" : "❌ Permission Denied", Toast.LENGTH_SHORT).show();
-                          refreshUsbDevices();
-                      } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action) ||
-                                 UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                          refreshUsbDevices();
+                          synchronized (this) {
+                              UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                              if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && device != null) {
+                                  appendLog("✅ USB Permission Granted: " + getDeviceLabel(device));
+                                  promptPrinterRoleDialog(device);
+                              } else {
+                                  appendLog("❌ USB Permission Denied");
+                              }
+                          }
+                      } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                          UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                          appendLog("🔌 नया USB डिवाइस जुड़ा");
+                          if (device != null && isPrinterCandidate(device)) {
+                              requestPermissionAndAskRole(device);
+                          } else {
+                              scanAndPromptUnassignedDevices();
+                          }
+                      } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                          UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                          if (device != null) {
+                              if (receiptDevice != null && receiptDevice.getDeviceId() == device.getDeviceId()) {
+                                  receiptDevice = null;
+                                  appendLog("⚠️ Receipt 80mm प्रिंटर हटाया गया");
+                              }
+                              if (labelDevice != null && labelDevice.getDeviceId() == device.getDeviceId()) {
+                                  labelDevice = null;
+                                  appendLog("⚠️ TSC Label प्रिंटर हटाया गया");
+                              }
+                          }
+                          refreshDeviceUI();
                       }
                   }
               };
@@ -853,192 +232,642 @@ jobs:
                   super.onCreate(savedInstanceState);
                   usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
 
-                  Intent svcIntent = new Intent(this, BridgeBackgroundService.class);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      startForegroundService(svcIntent);
-                  } else {
-                      startService(svcIntent);
-                  }
+                  try {
+                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SRVBridge::Lock");
+                      wakeLock.acquire();
+                  } catch (Exception ignored) {}
 
-                  ScrollView scroll = new ScrollView(this);
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(32, 32, 32, 32);
-
-                  TextView title = new TextView(this);
-                  title.setText("SRV Print Bridge v1.6 (Hybrid + TSC TSPL)");
-                  title.setTextSize(20);
-                  title.setTextColor(Color.BLACK);
-                  root.addView(title);
-
-                  TextView netInfo = new TextView(this);
-                  netInfo.setText("Local Wi-Fi IP: http://" + getLocalIp() + ":8765\nCloud Relay: " + BridgeBackgroundService.CLOUD_URL);
-                  netInfo.setPadding(0, 10, 0, 10);
-                  netInfo.setTextColor(Color.DKGRAY);
-                  root.addView(netInfo);
-
-                  statusTv = new TextView(this);
-                  statusTv.setText("Status: Initializing...");
-                  statusTv.setTextColor(Color.parseColor("#1B5E20"));
-                  statusTv.setPadding(0, 4, 0, 16);
-                  root.addView(statusTv);
-
-                  Button btnRefresh = new Button(this);
-                  btnRefresh.setText("🔄 REFRESH USB HUB PRINTERS");
-                  btnRefresh.setOnClickListener(v -> refreshUsbDevices());
-                  root.addView(btnRefresh);
-
-                  Button btnTestReceipt = new Button(this);
-                  btnTestReceipt.setText("🖨️✂️ TEST PRINT (80MM RECEIPT)");
-                  btnTestReceipt.setOnClickListener(v -> new Thread(() -> sendTestPrint("receipt")).start());
-                  root.addView(btnTestReceipt);
-
-                  Button btnTestLabel = new Button(this);
-                  btnTestLabel.setText("🏷️ TEST PRINT (TSC LABEL 50x25MM)");
-                  btnTestLabel.setOnClickListener(v -> new Thread(() -> sendTestPrint("label")).start());
-                  root.addView(btnTestLabel);
-
-                  Button btnSysPrint = new Button(this);
-                  btnSysPrint.setText("⚙️ SYSTEM PRINT SETTINGS");
-                  btnSysPrint.setOnClickListener(v -> {
-                      try { startActivity(new Intent(Settings.ACTION_PRINT_SETTINGS)); } catch (Exception ignored) {}
-                  });
-                  root.addView(btnSysPrint);
-
-                  deviceListLayout = new LinearLayout(this);
-                  deviceListLayout.setOrientation(LinearLayout.VERTICAL);
-                  deviceListLayout.setPadding(0, 20, 0, 20);
-                  root.addView(deviceListLayout);
-
-                  scroll.addView(root);
-                  setContentView(scroll);
+                  buildUI();
 
                   IntentFilter filter = new IntentFilter();
                   filter.addAction(ACTION_USB_PERMISSION);
                   filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
                   filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                      registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED);
+                      registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
                   } else {
                       registerReceiver(usbReceiver, filter);
                   }
 
-                  refreshUsbDevices();
-                  startStatusUpdater();
+                  startLocalHttpServer();
+                  startCloudPollingLoop();
+
+                  mainHandler.postDelayed(this::scanAndPromptUnassignedDevices, 500);
               }
 
-              private String getLocalIp() {
-                  try {
-                      WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                      WifiInfo wi = wm.getConnectionInfo();
-                      int ip = wi.getIpAddress();
-                      if (ip == 0) return "192.168.43.1";
-                      return String.format("%d.%d.%d.%d", (ip & 0xff), (ip >> 8 & 0xff), (ip >> 16 & 0xff), (ip >> 24 & 0xff));
-                  } catch (Exception e) {
-                      return "192.168.43.1";
-                  }
+              private void buildUI() {
+                  ScrollView sv = new ScrollView(this);
+                  sv.setBackgroundColor(Color.parseColor("#F1F5F9"));
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(28, 28, 28, 40);
+
+                  TextView title = new TextView(this);
+                  title.setText("SRV Print Bridge v1.7 (Smart OTG Lock)");
+                  title.setTextSize(20);
+                  title.setTypeface(null, Typeface.BOLD);
+                  title.setTextColor(Color.parseColor("#0F172A"));
+                  root.addView(title);
+
+                  ipTxt = new TextView(this);
+                  ipTxt.setText("Local Wi-Fi IP: " + getLocalIpAddress() + ":" + LOCAL_PORT);
+                  ipTxt.setTextSize(14);
+                  ipTxt.setTextColor(Color.parseColor("#334155"));
+                  ipTxt.setPadding(0, 10, 0, 4);
+                  root.addView(ipTxt);
+
+                  cloudStatusTxt = new TextView(this);
+                  cloudStatusTxt.setText("Status: Connecting to Cloudflare...");
+                  cloudStatusTxt.setTextSize(15);
+                  cloudStatusTxt.setTypeface(null, Typeface.BOLD);
+                  cloudStatusTxt.setTextColor(Color.parseColor("#16A34A"));
+                  cloudStatusTxt.setPadding(0, 4, 0, 16);
+                  root.addView(cloudStatusTxt);
+
+                  // Assigned Printer Status Card
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setBackgroundColor(Color.WHITE);
+                  card.setPadding(22, 20, 22, 20);
+                  LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  cardLp.setMargins(0, 0, 0, 18);
+                  card.setLayoutParams(cardLp);
+
+                  receiptDevTxt = new TextView(this);
+                  receiptDevTxt.setText("🧾 Receipt 80mm: Not Connected");
+                  receiptDevTxt.setTextSize(15);
+                  receiptDevTxt.setTypeface(null, Typeface.BOLD);
+                  receiptDevTxt.setPadding(0, 0, 0, 10);
+                  card.addView(receiptDevTxt);
+
+                  labelDevTxt = new TextView(this);
+                  labelDevTxt.setText("🏷️ TSC Barcode Label: Not Connected");
+                  labelDevTxt.setTextSize(15);
+                  labelDevTxt.setTypeface(null, Typeface.BOLD);
+                  card.addView(labelDevTxt);
+
+                  root.addView(card);
+
+                  // Buttons
+                  Button btnDetect = makeBtn("🔄 USB प्रिंटर चुनें / बदलें (Detect & Assign)", "#2563EB");
+                  btnDetect.setOnClickListener(v -> showDevicePickerDialog());
+                  root.addView(btnDetect);
+
+                  Button btnTestRec = makeBtn("🧾 TEST PRINT (80MM RECEIPT)", "#16A34A");
+                  btnTestRec.setOnClickListener(v -> executor.execute(this::sendTestReceipt));
+                  root.addView(btnTestRec);
+
+                  Button btnTestLbl = makeBtn("🏷️ TEST PRINT (TSC LABEL 50X25MM)", "#D97706");
+                  btnTestLbl.setOnClickListener(v -> executor.execute(this::sendTestLabel));
+                  root.addView(btnTestLbl);
+
+                  Button btnReset = makeBtn("🧹 प्रिंटर असाइनमेंट रीसेट करें", "#DC2626");
+                  btnReset.setOnClickListener(v -> {
+                      receiptDevice = null;
+                      labelDevice = null;
+                      refreshDeviceUI();
+                      appendLog("🔄 सभी प्रिंटर असाइनमेंट साफ़ किए गए");
+                  });
+                  root.addView(btnReset);
+
+                  TextView logHdr = new TextView(this);
+                  logHdr.setText("📋 Live Activity Log:");
+                  logHdr.setTextSize(14);
+                  logHdr.setTypeface(null, Typeface.BOLD);
+                  logHdr.setPadding(0, 16, 0, 6);
+                  root.addView(logHdr);
+
+                  logTxt = new TextView(this);
+                  logTxt.setBackgroundColor(Color.parseColor("#0F172A"));
+                  logTxt.setTextColor(Color.parseColor("#E2E8F0"));
+                  logTxt.setTextSize(12);
+                  logTxt.setPadding(16, 16, 16, 16);
+                  logTxt.setMinLines(8);
+                  root.addView(logTxt);
+
+                  sv.addView(root);
+                  setContentView(sv);
+                  refreshDeviceUI();
               }
 
-              private void startStatusUpdater() {
-                  uiHandler.postDelayed(new Runnable() {
-                      @Override
-                      public void run() {
-                          statusTv.setText("Status: " + BridgeBackgroundService.lastStatus);
-                          uiHandler.postDelayed(this, 1500);
+              private Button makeBtn(String text, String hexColor) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setTextColor(Color.WHITE);
+                  b.setBackgroundColor(Color.parseColor(hexColor));
+                  b.setTextSize(14);
+                  b.setTypeface(null, Typeface.BOLD);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  lp.setMargins(0, 0, 0, 12);
+                  b.setLayoutParams(lp);
+                  return b;
+              }
+
+              private boolean isPrinterCandidate(UsbDevice d) {
+                  if (d == null) return false;
+                  // Exclude standard USB Hubs (Class 9)
+                  if (d.getDeviceClass() == UsbConstants.USB_CLASS_HUB) return false;
+                  for (int i = 0; i < d.getInterfaceCount(); i++) {
+                      int cls = d.getInterface(i).getInterfaceClass();
+                      if (cls == UsbConstants.USB_CLASS_PRINTER || cls == UsbConstants.USB_CLASS_VENDOR_SPEC) {
+                          return true;
                       }
-                  }, 1000);
-              }
-
-              private void requestUsbPermission(UsbDevice device) {
-                  Intent permIntent = new Intent(ACTION_USB_PERMISSION);
-                  permIntent.setPackage(getPackageName());
-                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      flags |= PendingIntent.FLAG_MUTABLE;
                   }
-                  PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), permIntent, flags);
-                  usbManager.requestPermission(device, pi);
+                  return d.getInterfaceCount() > 0;
               }
 
-              private void refreshUsbDevices() {
-                  deviceListLayout.removeAllViews();
-                  HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
-                  if (devices.isEmpty()) {
-                      TextView tv = new TextView(this);
-                      tv.setText("No USB printer detected on OTG/Hub.");
-                      tv.setTextColor(Color.RED);
-                      deviceListLayout.addView(tv);
+              private List<UsbDevice> getConnectedPrinters() {
+                  List<UsbDevice> list = new ArrayList<>();
+                  HashMap<String, UsbDevice> map = usbManager.getDeviceList();
+                  for (UsbDevice d : map.values()) {
+                      if (isPrinterCandidate(d)) list.add(d);
+                  }
+                  return list;
+              }
+
+              private String getDeviceLabel(UsbDevice d) {
+                  if (d == null) return "Unknown";
+                  String name = (d.getProductName() != null && !d.getProductName().isEmpty())
+                          ? d.getProductName() : "USB Printer";
+                  return name + " (" + d.getVendorId() + ":" + d.getProductId() + " | ID:" + d.getDeviceId() + ")";
+              }
+
+              private void scanAndPromptUnassignedDevices() {
+                  List<UsbDevice> printers = getConnectedPrinters();
+                  if (printers.isEmpty()) {
+                      appendLog("ℹ️ कोई USB प्रिंटर नहीं मिला। OTG केबल जांचें।");
                       return;
                   }
-
-                  String recKey = UsbPrinterHelper.getSavedRoleKey(this, "receipt");
-                  String lblKey = UsbPrinterHelper.getSavedRoleKey(this, "label");
-
-                  for (UsbDevice d : devices.values()) {
-                      boolean hasPerm = usbManager.hasPermission(d);
-                      String key = d.getVendorId() + ":" + d.getProductId();
-                      String roleTag = "";
-                      if (key.equals(recKey)) roleTag += " [RECEIPT 80MM]";
-                      if (key.equals(lblKey)) roleTag += " [BARCODE LABEL]";
-
-                      TextView info = new TextView(this);
-                      String name = d.getProductName() != null ? d.getProductName() : d.getDeviceName();
-                      info.setText("USB: " + name + " (" + key + ")" + roleTag + "\nPermission: " + (hasPerm ? "✅ GRANTED" : "⚠️ NEEDED"));
-                      info.setTextColor(hasPerm ? Color.parseColor("#1B5E20") : Color.parseColor("#E65100"));
-                      info.setPadding(0, 18, 0, 6);
-                      deviceListLayout.addView(info);
-
-                      if (!hasPerm) {
-                          Button btnAllow = new Button(this);
-                          btnAllow.setText("🔓 ALLOW USB PERMISSION");
-                          btnAllow.setOnClickListener(v -> requestUsbPermission(d));
-                          deviceListLayout.addView(btnAllow);
-                      } else {
-                          LinearLayout row = new LinearLayout(this);
-                          row.setOrientation(LinearLayout.HORIZONTAL);
-
-                          Button btnRec = new Button(this);
-                          btnRec.setText("Set Receipt 80mm");
-                          btnRec.setOnClickListener(v -> {
-                              UsbPrinterHelper.setPrinterRole(this, "receipt", d);
-                              refreshUsbDevices();
-                          });
-                          row.addView(btnRec);
-
-                          Button btnLbl = new Button(this);
-                          btnLbl.setText("Set Barcode Label");
-                          btnLbl.setOnClickListener(v -> {
-                              UsbPrinterHelper.setPrinterRole(this, "label", d);
-                              refreshUsbDevices();
-                          });
-                          row.addView(btnLbl);
-                          deviceListLayout.addView(row);
+                  for (UsbDevice d : printers) {
+                      boolean alreadyAssigned = (receiptDevice != null && receiptDevice.getDeviceId() == d.getDeviceId())
+                              || (labelDevice != null && labelDevice.getDeviceId() == d.getDeviceId());
+                      if (!alreadyAssigned) {
+                          requestPermissionAndAskRole(d);
+                          break;
                       }
                   }
               }
 
-              private void sendTestPrint(String role) {
-                  String res;
-                  if ("label".equals(role)) {
-                      res = UsbPrinterHelper.writeRawToUsb(this, "label", UsbPrinterHelper.buildTscTestLabel());
-                  } else {
-                      String text = "\n      SHRI RAM VASTRALAYA\n   SRV Print Bridge v1.6 Hybrid\n   Local + Cloudflare: ACTIVE!\n\n";
-                      ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                      try {
-                          baos.write(new byte[]{0x1B, 0x40});
-                          baos.write(text.getBytes("UTF-8"));
-                          UsbPrinterHelper.appendFeedAndAutoCut(baos);
-                      } catch (Exception ignored) {}
-                      res = UsbPrinterHelper.writeRawToUsb(this, "receipt", baos.toByteArray());
+              private void showDevicePickerDialog() {
+                  List<UsbDevice> printers = getConnectedPrinters();
+                  if (printers.isEmpty()) {
+                      Toast.makeText(this, "कोई USB प्रिंटर जुड़ा नहीं है! OTG केबल निकालकर दोबारा लगाएं।", Toast.LENGTH_LONG).show();
+                      return;
                   }
-                  final String finalRes = res;
-                  runOnUiThread(() -> Toast.makeText(this, "Test (" + role + "): " + finalRes, Toast.LENGTH_LONG).show());
+                  if (printers.size() == 1) {
+                      requestPermissionAndAskRole(printers.get(0));
+                      return;
+                  }
+                  String[] names = new String[printers.size()];
+                  for (int i = 0; i < printers.size(); i++) {
+                      UsbDevice d = printers.get(i);
+                      String tag = "";
+                      if (receiptDevice != null && receiptDevice.getDeviceId() == d.getDeviceId()) tag = " [अभी: Receipt]";
+                      if (labelDevice != null && labelDevice.getDeviceId() == d.getDeviceId()) tag = " [अभी: Label]";
+                      names[i] = (i + 1) + ". " + getDeviceLabel(d) + tag;
+                  }
+                  new AlertDialog.Builder(this)
+                          .setTitle("USB हब में " + printers.size() + " प्रिंटर मिले — किसे सेट करना है?")
+                          .setItems(names, (dialog, which) -> requestPermissionAndAskRole(printers.get(which)))
+                          .setNegativeButton("रद्द करें", null)
+                          .show();
+              }
+
+              private void requestPermissionAndAskRole(UsbDevice device) {
+                  if (usbManager.hasPermission(device)) {
+                      promptPrinterRoleDialog(device);
+                  } else {
+                      pendingPromptDevice = device;
+                      int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
+                      PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), new Intent(ACTION_USB_PERMISSION), flags);
+                      usbManager.requestPermission(device, pi);
+                  }
+              }
+
+              private void promptPrinterRoleDialog(UsbDevice device) {
+                  if (dialogShowing) return;
+                  dialogShowing = true;
+                  String devTitle = getDeviceLabel(device);
+                  String[] options = new String[]{
+                          "🧾 1. Receipt 80mm Printer (बिल रसीद प्रिंटर)",
+                          "🏷️ 2. TSC Barcode Label Printer (स्टिकर लेबल प्रिंटर)"
+                  };
+
+                  new AlertDialog.Builder(this)
+                          .setTitle("नया OTG प्रिंटर मिला!\nयह कौन-सा प्रिंटर है?")
+                          .setCancelable(false)
+                          .setItems(options, (dialog, which) -> {
+                              dialogShowing = false;
+                              boolean isReceipt = (which == 0);
+                              confirmRoleSelection(device, isReceipt);
+                          })
+                          .setNegativeButton("अभी छोड़ें", (d, w) -> dialogShowing = false)
+                          .show();
+              }
+
+              private void confirmRoleSelection(UsbDevice device, boolean isReceipt) {
+                  String roleName = isReceipt ? "🧾 Receipt 80mm (बिल रसीद प्रिंटर)" : "🏷️ TSC Barcode Label (स्टिकर लेबल प्रिंटर)";
+                  new AlertDialog.Builder(this)
+                          .setTitle("⚠️ डबल कन्फर्मेशन (Double Check)")
+                          .setMessage("डिवाइस: " + getDeviceLabel(device) + "\n\nक्या आप पक्का इस प्रिंटर को:\n👉 " + roleName + "\nपर लॉक करना चाहते हैं?")
+                          .setCancelable(false)
+                          .setPositiveButton("✅ हाँ, पक्का लॉक करें", (d, w) -> {
+                              if (isReceipt) {
+                                  receiptDevice = device;
+                                  if (labelDevice != null && labelDevice.getDeviceId() == device.getDeviceId()) {
+                                      labelDevice = null;
+                                  }
+                                  appendLog("🔒 LOCKED: Receipt 80mm -> " + getDeviceLabel(device));
+                              } else {
+                                  labelDevice = device;
+                                  if (receiptDevice != null && receiptDevice.getDeviceId() == device.getDeviceId()) {
+                                      receiptDevice = null;
+                                  }
+                                  appendLog("🔒 LOCKED: TSC Label -> " + getDeviceLabel(device));
+                              }
+                              refreshDeviceUI();
+                              // Check if another unassigned printer is attached in hub
+                              mainHandler.postDelayed(this::scanAndPromptUnassignedDevices, 400);
+                          })
+                          .setNegativeButton("🔄 नहीं, बदलें", (d, w) -> promptPrinterRoleDialog(device))
+                          .show();
+              }
+
+              private void refreshDeviceUI() {
+                  mainHandler.post(() -> {
+                      ipTxt.setText("Local Wi-Fi IP: " + getLocalIpAddress() + ":" + LOCAL_PORT);
+                      if (receiptDevice != null) {
+                          receiptDevTxt.setText("🧾 Receipt 80mm: ✅ " + getDeviceLabel(receiptDevice));
+                          receiptDevTxt.setTextColor(Color.parseColor("#15803D"));
+                      } else {
+                          receiptDevTxt.setText("🧾 Receipt 80mm: ❌ Not Assigned");
+                          receiptDevTxt.setTextColor(Color.parseColor("#B91C1C"));
+                      }
+                      if (labelDevice != null) {
+                          labelDevTxt.setText("🏷️ TSC Barcode Label: ✅ " + getDeviceLabel(labelDevice));
+                          labelDevTxt.setTextColor(Color.parseColor("#15803D"));
+                      } else {
+                          labelDevTxt.setText("🏷️ TSC Barcode Label: ❌ Not Assigned");
+                          labelDevTxt.setTextColor(Color.parseColor("#B91C1C"));
+                      }
+                  });
+              }
+
+              private void appendLog(String msg) {
+                  String ts = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
+                  mainHandler.post(() -> {
+                      logs.add(0, "[" + ts + "] " + msg);
+                      if (logs.size() > 18) logs.remove(logs.size() - 1);
+                      StringBuilder sb = new StringBuilder();
+                      for (String l : logs) sb.append(l).append("\n");
+                      logTxt.setText(sb.toString().trim());
+                  });
+              }
+
+              private void startLocalHttpServer() {
+                  executor.execute(() -> {
+                      try {
+                          serverSocket = new ServerSocket(LOCAL_PORT);
+                          appendLog("🌐 Local Bridge Port " + LOCAL_PORT + " Ready");
+                          while (running) {
+                              Socket client = serverSocket.accept();
+                              executor.execute(() -> handleHttpClient(client));
+                          }
+                      } catch (Exception e) {
+                          appendLog("⚠️ Local Server: " + e.getMessage());
+                      }
+                  });
+              }
+
+              private void handleHttpClient(Socket socket) {
+                  try (InputStream in = socket.getInputStream(); OutputStream out = socket.getOutputStream()) {
+                      BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+                      String reqLine = reader.readLine();
+                      if (reqLine == null) return;
+
+                      int contentLength = 0;
+                      String line;
+                      while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                          if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
+                              contentLength = Integer.parseInt(line.substring(15).trim());
+                          }
+                      }
+
+                      String body = "";
+                      if (contentLength > 0) {
+                          char[] buf = new char[contentLength];
+                          int totalRead = 0;
+                          while (totalRead < contentLength) {
+                              int r = reader.read(buf, totalRead, contentLength - totalRead);
+                              if (r == -1) break;
+                              totalRead += r;
+                          }
+                          body = new String(buf, 0, totalRead);
+                      }
+
+                      if (reqLine.startsWith("OPTIONS")) {
+                          sendHttpResponse(out, 204, "");
+                          return;
+                      }
+
+                      if (reqLine.contains("/print/receipt") || reqLine.contains("/print/label")) {
+                          JSONObject job = new JSONObject(body);
+                          if (reqLine.contains("/print/label")) job.put("printer", "label");
+                          else if (!job.has("printer")) job.put("printer", "receipt");
+                          String res = processPrintJob(job);
+                          int code = "OK".equals(res) ? 200 : 400;
+                          sendHttpResponse(out, code, "{\"result\":\"" + res + "\"}");
+                      } else {
+                          sendHttpResponse(out, 200, "{\"status\":\"ONLINE\",\"receiptReady\":" + (receiptDevice != null) + ",\"labelReady\":" + (labelDevice != null) + "}");
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      try { socket.close(); } catch (Exception ignored) {}
+                  }
+              }
+
+              private void sendHttpResponse(OutputStream out, int code, String json) throws Exception {
+                  byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                  String hdr = "HTTP/1.1 " + code + " OK\r\n" +
+                          "Access-Control-Allow-Origin: *\r\n" +
+                          "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+                          "Access-Control-Allow-Headers: Content-Type, X-SRV-KEY\r\n" +
+                          "Content-Type: application/json\r\n" +
+                          "Content-Length: " + bytes.length + "\r\n\r\n";
+                  out.write(hdr.getBytes(StandardCharsets.UTF_8));
+                  out.write(bytes);
+                  out.flush();
+              }
+
+              private void startCloudPollingLoop() {
+                  executor.execute(() -> {
+                      while (running) {
+                          try {
+                              URL url = new URL(CLOUD_URL + "/fetch");
+                              HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                              conn.setRequestMethod("GET");
+                              conn.setRequestProperty("X-SRV-KEY", SECRET_KEY);
+                              conn.setConnectTimeout(4000);
+                              conn.setReadTimeout(4000);
+
+                              int code = conn.getResponseCode();
+                              if (code == 200) {
+                                  mainHandler.post(() -> {
+                                      cloudStatusTxt.setText("Status: Cloud Connected (Ready)");
+                                      cloudStatusTxt.setTextColor(Color.parseColor("#16A34A"));
+                                  });
+                                  BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                                  StringBuilder sb = new StringBuilder();
+                                  String l;
+                                  while ((l = br.readLine()) != null) sb.append(l);
+                                  br.close();
+
+                                  JSONObject resp = new JSONObject(sb.toString());
+                                  JSONArray jobs = resp.optJSONArray("jobs");
+                                  if (jobs != null) {
+                                      for (int i = 0; i < jobs.length(); i++) {
+                                          JSONObject job = jobs.getJSONObject(i);
+                                          String jid = job.optString("jobId", "");
+                                          if (!jid.isEmpty() && processedJobIds.contains(jid)) continue;
+                                          if (!jid.isEmpty()) processedJobIds.add(jid);
+                                          processPrintJob(job);
+                                      }
+                                  }
+                              } else {
+                                  mainHandler.post(() -> {
+                                      cloudStatusTxt.setText("Status: Cloud HTTP " + code);
+                                      cloudStatusTxt.setTextColor(Color.parseColor("#DC2626"));
+                                  });
+                              }
+                              conn.disconnect();
+                          } catch (Exception e) {
+                              mainHandler.post(() -> {
+                                  cloudStatusTxt.setText("Status: Cloud Offline (Retrying...)");
+                                  cloudStatusTxt.setTextColor(Color.parseColor("#D97706"));
+                              });
+                          }
+                          try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                      }
+                  });
+              }
+
+              private synchronized String processPrintJob(JSONObject job) {
+                  String printerType = job.optString("printer", "receipt").toLowerCase(Locale.ROOT);
+
+                  // STRICT GUARD: Never send TSPL label data to Receipt printer or vice-versa
+                  if ("label".equals(printerType)) {
+                      if (labelDevice == null) {
+                          appendLog("⛔ Label जॉब रोका गया (TSC Label प्रिंटर लॉक नहीं है)");
+                          return "TSC Label Printer Not Assigned";
+                      }
+                      return printTsplBitmap(labelDevice, job);
+                  } else {
+                      if (receiptDevice == null) {
+                          appendLog("⛔ Receipt जॉब रोका गया (Receipt 80mm प्रिंटर लॉक नहीं है)");
+                          return "Receipt 80mm Printer Not Assigned";
+                      }
+                      return printEscPosBitmap(receiptDevice, job);
+                  }
+              }
+
+              private String printEscPosBitmap(UsbDevice device, JSONObject job) {
+                  try {
+                      String dataUrl = job.optString("image", "");
+                      if (dataUrl.isEmpty()) return "Empty Image";
+                      String b64 = dataUrl.contains(",") ? dataUrl.split(",")[1] : dataUrl;
+                      byte[] imgBytes = Base64.decode(b64, Base64.DEFAULT);
+                      Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+                      if (bmp == null) return "Invalid Bitmap";
+
+                      int threshold = job.optInt("threshold", 165);
+                      int w = bmp.getWidth();
+                      int h = bmp.getHeight();
+                      int widthBytes = (w + 7) / 8;
+
+                      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                      baos.write(new byte[]{0x1B, 0x40}); // ESC @ Init
+
+                      int bandHeight = 256;
+                      for (int yStart = 0; yStart < h; yStart += bandHeight) {
+                          int rows = Math.min(bandHeight, h - yStart);
+                          baos.write(new byte[]{
+                                  0x1D, 0x76, 0x30, 0x00,
+                                  (byte) (widthBytes & 0xFF), (byte) ((widthBytes >> 8) & 0xFF),
+                                  (byte) (rows & 0xFF), (byte) ((rows >> 8) & 0xFF)
+                          });
+                          byte[] bandData = new byte[widthBytes * rows];
+                          for (int r = 0; r < rows; r++) {
+                              int y = yStart + r;
+                              for (int x = 0; x < w; x++) {
+                                  int px = bmp.getPixel(x, y);
+                                  int lum = (Color.red(px) * 30 + Color.green(px) * 59 + Color.blue(px) * 11) / 100;
+                                  if (lum < threshold) {
+                                      bandData[r * widthBytes + (x >> 3)] |= (byte) (0x80 >> (x & 7));
+                                  }
+                              }
+                          }
+                          baos.write(bandData);
+                      }
+
+                      baos.write(new byte[]{0x1B, 0x64, 0x04}); // Feed 4 lines
+                      if (job.optBoolean("cut", true)) {
+                          baos.write(new byte[]{0x1D, 0x56, 0x42, 0x00}); // GS V B 0 Partial Cut
+                      }
+
+                      boolean ok = sendBytesToUsb(device, baos.toByteArray());
+                      if (ok) {
+                          appendLog("🧾 Receipt Printed OK (" + w + "x" + h + ")");
+                          return "OK";
+                      }
+                      return "USB Write Failed";
+                  } catch (Exception e) {
+                      appendLog("❌ Receipt Error: " + e.getMessage());
+                      return e.getMessage();
+                  }
+              }
+
+              private String printTsplBitmap(UsbDevice device, JSONObject job) {
+                  try {
+                      String dataUrl = job.optString("image", "");
+                      if (dataUrl.isEmpty()) return "Empty Image";
+                      String b64 = dataUrl.contains(",") ? dataUrl.split(",")[1] : dataUrl;
+                      byte[] imgBytes = Base64.decode(b64, Base64.DEFAULT);
+                      Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+                      if (bmp == null) return "Invalid Bitmap";
+
+                      double widthMm = job.optDouble("widthMm", 103.0);
+                      double heightMm = job.optDouble("heightMm", 25.0);
+                      double gapMm = job.optDouble("gapMm", 3.0);
+                      int density = job.optInt("density", 11);
+                      int threshold = job.optInt("threshold", 170);
+                      int copies = Math.max(1, job.optInt("copies", 1));
+
+                      int w = bmp.getWidth();
+                      int h = bmp.getHeight();
+                      int widthBytes = (w + 7) / 8;
+
+                      String header = String.format(Locale.US,
+                              "SIZE %.1f mm, %.1f mm\r\nGAP %.1f mm, 0 mm\r\nDIRECTION 1\r\nDENSITY %d\r\nCLS\r\nBITMAP 0,0,%d,%d,1,",
+                              widthMm, heightMm, gapMm, density, widthBytes, h);
+
+                      byte[] raster = new byte[widthBytes * h];
+                      // TSPL BITMAP: 0 = black dot, 1 = white
+                      for (int i = 0; i < raster.length; i++) raster[i] = (byte) 0xFF;
+
+                      for (int y = 0; y < h; y++) {
+                          for (int x = 0; x < w; x++) {
+                              int px = bmp.getPixel(x, y);
+                              int lum = (Color.red(px) * 30 + Color.green(px) * 59 + Color.blue(px) * 11) / 100;
+                              if (lum < threshold) {
+                                  raster[y * widthBytes + (x >> 3)] &= (byte) ~(0x80 >> (x & 7));
+                              }
+                          }
+                      }
+
+                      String footer = String.format(Locale.US, "\r\nPRINT %d,1\r\n", copies);
+
+                      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                      baos.write(header.getBytes(StandardCharsets.US_ASCII));
+                      baos.write(raster);
+                      baos.write(footer.getBytes(StandardCharsets.US_ASCII));
+
+                      boolean ok = sendBytesToUsb(device, baos.toByteArray());
+                      if (ok) {
+                          appendLog("🏷️ TSC Label Printed (" + copies + " copies)");
+                          return "OK";
+                      }
+                      return "USB Write Failed";
+                  } catch (Exception e) {
+                      appendLog("❌ TSC Error: " + e.getMessage());
+                      return e.getMessage();
+                  }
+              }
+
+              private boolean sendBytesToUsb(UsbDevice device, byte[] data) {
+                  if (device == null || !usbManager.hasPermission(device)) return false;
+                  UsbInterface targetIf = null;
+                  UsbEndpoint outEp = null;
+
+                  for (int i = 0; i < device.getInterfaceCount(); i++) {
+                      UsbInterface intf = device.getInterface(i);
+                      for (int j = 0; j < intf.getEndpointCount(); j++) {
+                          UsbEndpoint ep = intf.getEndpoint(j);
+                          if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                                  ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                              targetIf = intf;
+                              outEp = ep;
+                              break;
+                          }
+                      }
+                      if (outEp != null) break;
+                  }
+
+                  if (targetIf == null || outEp == null) return false;
+                  UsbDeviceConnection conn = usbManager.openDevice(device);
+                  if (conn == null) return false;
+
+                  try {
+                      conn.claimInterface(targetIf, true);
+                      int offset = 0;
+                      int chunk = 16384;
+                      while (offset < data.length) {
+                          int len = Math.min(chunk, data.length - offset);
+                          int sent = conn.bulkTransfer(outEp, data, offset, len, 5000);
+                          if (sent <= 0) return false;
+                          offset += sent;
+                      }
+                      return true;
+                  } finally {
+                      try { conn.releaseInterface(targetIf); } catch (Exception ignored) {}
+                      conn.close();
+                  }
+              }
+
+              private void sendTestReceipt() {
+                  if (receiptDevice == null) {
+                      appendLog("⚠️ पहले Receipt 80mm प्रिंटर लॉक करें");
+                      return;
+                  }
+                  String esc = "\u001B@\u001Ba\u0001\u001B!\u0018SHRI RAM VASTRALAYA\n\u001B!\u0000Bus Stand, Kurai (M.P.)\n--------------------------------\n80MM RECEIPT PRINTER LOCKED OK\n--------------------------------\n\n\n\u001DVB\u0000";
+                  boolean ok = sendBytesToUsb(receiptDevice, esc.getBytes(StandardCharsets.US_ASCII));
+                  appendLog(ok ? "✅ Test Receipt Sent!" : "❌ Test Receipt Failed");
+              }
+
+              private void sendTestLabel() {
+                  if (labelDevice == null) {
+                      appendLog("⚠️ पहले TSC Label प्रिंटर लॉक करें");
+                      return;
+                  }
+                  String tspl = "SIZE 50 mm, 25 mm\r\nGAP 3 mm, 0 mm\r\nDIRECTION 1\r\nCLS\r\nTEXT 30,30,\"3\",0,1,1,\"SHRI RAM VASTRALAYA\"\r\nTEXT 30,80,\"2\",0,1,1,\"TSC LABEL LOCKED OK\"\r\nPRINT 1,1\r\n";
+                  boolean ok = sendBytesToUsb(labelDevice, tspl.getBytes(StandardCharsets.US_ASCII));
+                  appendLog(ok ? "✅ Test Label Sent!" : "❌ Test Label Failed");
+              }
+
+              private String getLocalIpAddress() {
+                  try {
+                      for (NetworkInterface intf : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                          for (InetAddress addr : Collections.list(intf.getInetAddresses())) {
+                              if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
+                                  return addr.getHostAddress();
+                              }
+                          }
+                      }
+                  } catch (Exception ignored) {}
+                  return "127.0.0.1";
               }
 
               @Override
               protected void onDestroy() {
-                  try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {}
                   super.onDestroy();
+                  running = false;
+                  try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {}
+                  try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                  if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                  executor.shutdownNow();
               }
           }
           EOF
@@ -1046,8 +875,8 @@ jobs:
       - name: Build SRV Print Bridge APK
         run: gradle assembleDebug
 
-      - name: Upload SRV-Print-Bridge v1.6 APK
+      - name: Upload SRV-Print-Bridge v1.7 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-Print-Bridge-v1.6-APK
+          name: SRV-Print-Bridge-v1.7-APK
           path: app/build/outputs/apk/debug/app-debug.apk
