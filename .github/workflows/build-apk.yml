@@ -3,7 +3,7 @@ name: Build SRV Print Bridge APK
 on:
   push:
     paths:
-      - '.github/workflows/build-bridge-apk.yml'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
 jobs:
@@ -131,7 +131,6 @@ jobs:
           import android.os.Looper;
           import android.os.PowerManager;
           import android.util.Base64;
-          import android.view.Gravity;
           import android.view.ViewGroup;
           import android.widget.Button;
           import android.widget.LinearLayout;
@@ -176,7 +175,6 @@ jobs:
               private UsbManager usbManager;
               private UsbDevice receiptDevice = null;
               private UsbDevice labelDevice = null;
-              private UsbDevice pendingPromptDevice = null;
 
               private TextView ipTxt, cloudStatusTxt, receiptDevTxt, labelDevTxt, logTxt;
               private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -286,7 +284,6 @@ jobs:
                   cloudStatusTxt.setPadding(0, 4, 0, 16);
                   root.addView(cloudStatusTxt);
 
-                  // Assigned Printer Status Card
                   LinearLayout card = new LinearLayout(this);
                   card.setOrientation(LinearLayout.VERTICAL);
                   card.setBackgroundColor(Color.WHITE);
@@ -311,7 +308,6 @@ jobs:
 
                   root.addView(card);
 
-                  // Buttons
                   Button btnDetect = makeBtn("🔄 USB प्रिंटर चुनें / बदलें (Detect & Assign)", "#2563EB");
                   btnDetect.setOnClickListener(v -> showDevicePickerDialog());
                   root.addView(btnDetect);
@@ -369,7 +365,6 @@ jobs:
 
               private boolean isPrinterCandidate(UsbDevice d) {
                   if (d == null) return false;
-                  // Exclude standard USB Hubs (Class 9)
                   if (d.getDeviceClass() == UsbConstants.USB_CLASS_HUB) return false;
                   for (int i = 0; i < d.getInterfaceCount(); i++) {
                       int cls = d.getInterface(i).getInterfaceClass();
@@ -441,7 +436,6 @@ jobs:
                   if (usbManager.hasPermission(device)) {
                       promptPrinterRoleDialog(device);
                   } else {
-                      pendingPromptDevice = device;
                       int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
                       PendingIntent pi = PendingIntent.getBroadcast(this, device.getDeviceId(), new Intent(ACTION_USB_PERMISSION), flags);
                       usbManager.requestPermission(device, pi);
@@ -451,7 +445,6 @@ jobs:
               private void promptPrinterRoleDialog(UsbDevice device) {
                   if (dialogShowing) return;
                   dialogShowing = true;
-                  String devTitle = getDeviceLabel(device);
                   String[] options = new String[]{
                           "🧾 1. Receipt 80mm Printer (बिल रसीद प्रिंटर)",
                           "🏷️ 2. TSC Barcode Label Printer (स्टिकर लेबल प्रिंटर)"
@@ -490,7 +483,6 @@ jobs:
                                   appendLog("🔒 LOCKED: TSC Label -> " + getDeviceLabel(device));
                               }
                               refreshDeviceUI();
-                              // Check if another unassigned printer is attached in hub
                               mainHandler.postDelayed(this::scanAndPromptUnassignedDevices, 400);
                           })
                           .setNegativeButton("🔄 नहीं, बदलें", (d, w) -> promptPrinterRoleDialog(device))
@@ -658,7 +650,6 @@ jobs:
               private synchronized String processPrintJob(JSONObject job) {
                   String printerType = job.optString("printer", "receipt").toLowerCase(Locale.ROOT);
 
-                  // STRICT GUARD: Never send TSPL label data to Receipt printer or vice-versa
                   if ("label".equals(printerType)) {
                       if (labelDevice == null) {
                           appendLog("⛔ Label जॉब रोका गया (TSC Label प्रिंटर लॉक नहीं है)");
@@ -689,7 +680,7 @@ jobs:
                       int widthBytes = (w + 7) / 8;
 
                       ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                      baos.write(new byte[]{0x1B, 0x40}); // ESC @ Init
+                      baos.write(new byte[]{0x1B, 0x40});
 
                       int bandHeight = 256;
                       for (int yStart = 0; yStart < h; yStart += bandHeight) {
@@ -713,9 +704,9 @@ jobs:
                           baos.write(bandData);
                       }
 
-                      baos.write(new byte[]{0x1B, 0x64, 0x04}); // Feed 4 lines
+                      baos.write(new byte[]{0x1B, 0x64, 0x04});
                       if (job.optBoolean("cut", true)) {
-                          baos.write(new byte[]{0x1D, 0x56, 0x42, 0x00}); // GS V B 0 Partial Cut
+                          baos.write(new byte[]{0x1D, 0x56, 0x42, 0x00});
                       }
 
                       boolean ok = sendBytesToUsb(device, baos.toByteArray());
@@ -755,7 +746,6 @@ jobs:
                               widthMm, heightMm, gapMm, density, widthBytes, h);
 
                       byte[] raster = new byte[widthBytes * h];
-                      // TSPL BITMAP: 0 = black dot, 1 = white
                       for (int i = 0; i < raster.length; i++) raster[i] = (byte) 0xFF;
 
                       for (int y = 0; y < h; y++) {
