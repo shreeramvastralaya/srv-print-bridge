@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v2.2 Signed + QR Fix Project
+      - name: Generate SRV POS v2.3 Executive Charcoal & Gold Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 13
-                  versionName "2.2"
+                  versionCode 14
+                  versionName "2.3"
               }
               signingConfigs {
                   release {
@@ -242,7 +242,7 @@ jobs:
 
                   LinearLayout topBar = new LinearLayout(this);
                   topBar.setOrientation(LinearLayout.HORIZONTAL);
-                  topBar.setBackgroundColor(Color.parseColor("#CC1E272E"));
+                  topBar.setBackgroundColor(Color.parseColor("#CC18181B"));
                   topBar.setPadding(12, 8, 12, 8);
                   topBar.setGravity(Gravity.CENTER_VERTICAL);
                   FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
@@ -279,7 +279,7 @@ jobs:
 
                   Button closeBtn = new Button(this);
                   closeBtn.setText("✖");
-                  closeBtn.setBackgroundColor(Color.parseColor("#C0392B"));
+                  closeBtn.setBackgroundColor(Color.parseColor("#991B1B"));
                   closeBtn.setTextColor(Color.WHITE);
                   closeBtn.setOnClickListener(v -> stopContinuousScan());
                   topBar.addView(closeBtn);
@@ -400,10 +400,10 @@ jobs:
                           runOnUiThread(() -> {
                               if (isRepeat) {
                                   scanStatusTxt.setText("⚠️ डबल एंट्री: " + finalCode);
-                                  scanStatusTxt.setTextColor(Color.parseColor("#F1C40F"));
+                                  scanStatusTxt.setTextColor(Color.parseColor("#FDE68A"));
                               } else {
                                   scanStatusTxt.setText("✅ स्कैन: " + finalCode);
-                                  scanStatusTxt.setTextColor(Color.parseColor("#2ECC71"));
+                                  scanStatusTxt.setTextColor(Color.parseColor("#4ADE80"));
                               }
                               String quoted = JSONObject.quote(finalCode);
                               webView.evaluateJavascript("if(typeof onNativeScan==='function'){ onNativeScan(" + quoted + ", " + isRepeat + "); }", null);
@@ -790,197 +790,202 @@ jobs:
           <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-              <title>SRV POS v2.2 - Hybrid Cloud, Voice & Dynamic UPI QR</title>
+              <title>SRV POS v2.3 - Executive Charcoal & Soft Gold</title>
               <style>
                   * { box-sizing: border-box; }
-                  body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
+                  body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #F4F4F5; margin: 0; padding: 0; padding-bottom: 80px; color: #18181B; }
 
                   .udhar-strip {
-                      background: #f39c12; padding: 8px 10px;
+                      background: #FAF7F0; padding: 8px 10px;
                       display: flex; flex-direction: column; gap: 8px;
-                      border-bottom: 2px solid #d35400;
+                      border-bottom: 2px solid #D4AF37;
                   }
                   .udhar-top-row {
                       display: flex; align-items: center; gap: 8px; width: 100%;
                   }
-                  .udhar-strip label { font-weight: bold; color: black; font-size: 16px; cursor: pointer; }
+                  .udhar-strip label { font-weight: 700; color: #18181B; font-size: 15px; cursor: pointer; }
                   .mic-toggle-btn {
-                      margin-left: auto; padding: 6px 10px; border-radius: 6px; border: 2px solid #1e272e;
-                      background: #ecf0f1; color: #1e272e; font-size: 13px; font-weight: 900;
-                      cursor: pointer; white-space: nowrap; flex-shrink: 0;
+                      margin-left: auto; padding: 6px 12px; border-radius: 6px; border: 1.5px solid #D4AF37;
+                      background: #27272A; color: #FAF7F0; font-size: 12px; font-weight: 800;
+                      cursor: pointer; white-space: nowrap; flex-shrink: 0; letter-spacing: 0.3px;
                   }
                   .mic-toggle-btn.active {
-                      background: #c0392b; color: white; border-color: #ffffff;
-                      box-shadow: 0 0 8px rgba(192, 57, 43, 0.7);
+                      background: #15803D; color: #FFFFFF; border-color: #166534;
+                      box-shadow: 0 0 8px rgba(21, 128, 61, 0.45);
                   }
                   #udharSummaryPill {
-                      display: none; flex: 1; background: #fff8e1; border: 2px solid #b9770e;
-                      border-radius: 6px; padding: 5px 10px; font-size: 14px; font-weight: bold;
-                      color: #1e272e; align-items: center; justify-content: space-between; gap: 6px;
+                      display: none; flex: 1; background: #FFFFFF; border: 1.5px solid #D4AF37;
+                      border-radius: 6px; padding: 5px 10px; font-size: 13px; font-weight: 700;
+                      color: #18181B; align-items: center; justify-content: space-between; gap: 6px;
                   }
                   #udharInputs {
                       display: none; flex-direction: column; gap: 8px; width: 100%;
-                      background: #fffbeb; padding: 10px; border-radius: 8px;
-                      border: 2px solid #b9770e; box-shadow: 0 3px 8px rgba(0,0,0,0.15);
+                      background: #FFFFFF; padding: 10px; border-radius: 8px;
+                      border: 1.5px solid #D4AF37; box-shadow: 0 3px 10px rgba(24,24,27,0.08);
                   }
                   #udharInputs input {
-                      height: 44px; font-size: 17px; text-align: left; padding: 0 10px;
-                      border: 2px solid #d35400; border-radius: 6px;
+                      height: 44px; font-size: 16px; text-align: left; padding: 0 10px;
+                      border: 1.5px solid #D4D4D8; border-radius: 6px; color: #18181B;
                   }
                   .udhar-btn-row { display: flex; gap: 8px; }
                   .btn-udhar-done {
-                      flex: 2; height: 42px; background: #27ae60; color: white; border: none;
-                      border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer;
+                      flex: 2; height: 42px; background: #15803D; color: white; border: none;
+                      border-radius: 6px; font-size: 15px; font-weight: 700; cursor: pointer;
                   }
                   .btn-udhar-clear {
-                      flex: 1; height: 42px; background: #c0392b; color: white; border: none;
-                      border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer;
+                      flex: 1; height: 42px; background: #991B1B; color: white; border: none;
+                      border-radius: 6px; font-size: 14px; font-weight: 700; cursor: pointer;
                   }
                   .btn-udhar-edit {
-                      background: #2c3e50; color: white; border: none; border-radius: 4px;
-                      padding: 4px 10px; font-size: 13px; font-weight: bold; cursor: pointer; flex-shrink: 0;
+                      background: #18181B; color: #FAF7F0; border: none; border-radius: 4px;
+                      padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
                   }
 
-                  .input-panel { background: #2c3e50; padding: 10px; color: white; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
-                  .row { display: flex; gap: 5px; margin-bottom: 5px; }
+                  .input-panel { background: #18181B; padding: 10px; color: white; position: sticky; top: 0; z-index: 100; box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
+                  .row { display: flex; gap: 6px; margin-bottom: 6px; }
 
                   input, select {
-                      width: 100%; padding: 0 10px; height: 50px; font-size: 22px; font-weight: bold;
-                      border: 2px solid #ccc; border-radius: 4px; background: #fff; text-align: center;
+                      width: 100%; padding: 0 10px; height: 50px; font-size: 21px; font-weight: 700;
+                      border: 1.5px solid #3F3F46; border-radius: 6px; background: #FFFFFF; text-align: center; color: #18181B;
                   }
 
-                  #rate { border: 4px solid #f1c40f; flex: 2; background: #fff; color: black; }
-                  #rate:focus { background: #fffae6; outline: none; border-color: #e67e22; box-shadow: 0 0 15px #f1c40f; }
+                  #rate { border: 2.5px solid #D4AF37; flex: 2; background: #FFFFFF; color: #18181B; }
+                  #rate:focus { background: #FFFDF5; outline: none; border-color: #B45309; box-shadow: 0 0 0 3px rgba(212,175,55,0.35); }
                   .scan-btn {
-                      width: 56px; height: 50px; background: #16a085; color: white;
-                      border: 2px solid #ffffff; border-radius: 4px; font-size: 24px;
+                      width: 56px; height: 50px; background: #27272A; color: #FAF7F0;
+                      border: 1.5px solid #D4AF37; border-radius: 6px; font-size: 22px;
                       cursor: pointer; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
                   }
-                  #customDisc { border: 3px solid #3498db; flex: 1; color: #c0392b; }
-                  #qty { width: 70px; font-size: 20px; }
-                  #itemName { font-size: 18px; background: #e0e0e0; border: 1px solid #999; color:#333; text-align: left; font-weight: 600; flex: 1;}
+                  #customDisc { border: 1.5px solid #D4AF37; flex: 1; color: #B45309; background: #FFFFFF; }
+                  #qty { width: 70px; font-size: 20px; border: 1.5px solid #52525B; }
+                  #itemName { font-size: 16px; background: #27272A; border: 1.5px solid #3F3F46; color: #FAFAFA; text-align: left; font-weight: 500; flex: 1; }
+                  #itemName::placeholder { color: #A1A1AA; }
 
-                  .disc-btn { flex: 1; padding: 15px; background: #e67e22; color: white; border: 2px solid white; border-radius: 5px; font-weight: bold; font-size: 18px; cursor: pointer; }
-                  .btn-main-add { flex: 2; background: #27ae60; font-size: 20px; text-transform: uppercase; }
+                  .disc-btn { flex: 1; padding: 13px 6px; background: #B45309; color: #FFFFFF; border: 1px solid #D97706; border-radius: 6px; font-weight: 700; font-size: 16px; cursor: pointer; }
+                  .btn-main-add { flex: 2; background: #15803D; border: 1px solid #166534; font-size: 17px; letter-spacing: 0.5px; text-transform: uppercase; }
 
-                  .bill-panel { background: white; padding: 5px; min-height: 200px; position: relative; margin: 10px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+                  .bill-panel { background: #FFFFFF; padding: 8px; min-height: 200px; position: relative; margin: 10px; border-radius: 10px; border: 1px solid #E4E4E7; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
 
                   #savedOverlay {
                       display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-                      background: rgba(255, 255, 255, 0.95); z-index: 50;
+                      background: rgba(255, 255, 255, 0.96); z-index: 50;
                       flex-direction: column; justify-content: center; align-items: center;
-                      color: #27ae60; font-size: 30px; font-weight: 900; border-radius: 8px;
+                      color: #15803D; font-size: 28px; font-weight: 900; border-radius: 10px;
                   }
 
                   .screen-table { width: 100%; font-size: 15px; border-collapse: collapse; }
-                  .screen-table th { background: #34495e; color: white; text-align: left; padding: 10px; font-size: 16px; }
-                  .screen-table td { border-bottom: 1px solid #eee; padding: 10px 5px; font-size: 16px; color: #333; vertical-align: middle; }
+                  .screen-table th { background: #27272A; color: #FAF7F0; text-align: left; padding: 10px 8px; font-size: 14px; font-weight: 700; }
+                  .screen-table th:first-child { border-radius: 6px 0 0 6px; }
+                  .screen-table th:last-child { border-radius: 0 6px 6px 0; }
+                  .screen-table td { border-bottom: 1px solid #E4E4E7; padding: 10px 6px; font-size: 15px; color: #18181B; vertical-align: middle; }
 
-                  .footer-fixed { position: fixed; bottom: 0; left: 0; width: 100%; height: 60px; display: flex; z-index: 999; box-shadow: 0 -2px 10px rgba(0,0,0,0.1); }
-                  .btn-action { flex: 1; border: none; font-size: 18px; font-weight: bold; color: white; cursor: pointer; }
-                  .btn-record { background-color: #8e44ad; max-width: 110px; font-size: 14px; }
-                  .btn-print-save { background-color: #27ae60; font-size: 22px; font-weight: 900; }
+                  .footer-fixed { position: fixed; bottom: 0; left: 0; width: 100%; height: 60px; display: flex; z-index: 999; box-shadow: 0 -2px 10px rgba(0,0,0,0.12); }
+                  .btn-action { flex: 1; border: none; font-size: 17px; font-weight: 800; color: #FFFFFF; cursor: pointer; letter-spacing: 0.4px; }
+                  .btn-record { background-color: #27272A; max-width: 118px; font-size: 13px; border-right: 1px solid #3F3F46; color: #FDE68A; }
+                  .btn-print-save { background-color: #15803D; font-size: 20px; font-weight: 800; }
 
-                  .numpad-panel { background: #34495e; padding: 8px; }
+                  .numpad-panel { background: #E4E4E7; padding: 8px 10px; border-bottom: 1px solid #D4D4D8; }
                   .numpad { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 6px; }
-                  .num-btn { padding: 15px 0; background: #ecf0f1; border: none; border-radius: 5px; font-size: 22px; font-weight: bold; color: #2c3e50; box-shadow: 0 2px 0 #bdc3c7; }
+                  .num-btn { padding: 14px 0; background: #FFFFFF; border: 1px solid #D4D4D8; border-radius: 8px; font-size: 22px; font-weight: 700; color: #18181B; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+                  .num-btn:active { background: #F4F4F5; }
 
-                  #historyModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2000; overflow-y: auto; padding: 10px; }
-                  .modal-content { background: #f4f4f4; padding: 15px; border-radius: 10px; min-height: 80vh; max-width: 600px; margin: 0 auto; box-shadow: 0 5px 20px rgba(0,0,0,0.3); }
-                  .search-box { width: 100%; padding: 12px; margin-bottom: 10px; border: 2px solid #3498db; border-radius: 5px; font-size: 18px; text-align: center; }
+                  #historyModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(24,24,27,0.85); z-index: 2000; overflow-y: auto; padding: 10px; }
+                  .modal-content { background: #F4F4F5; padding: 15px; border-radius: 12px; min-height: 80vh; max-width: 600px; margin: 0 auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+                  .search-box { width: 100%; padding: 12px; margin-bottom: 10px; border: 1.5px solid #D4AF37; border-radius: 8px; font-size: 17px; text-align: center; background: #FFFFFF; color: #18181B; }
 
                   .btn-admin-settings {
-                      width: 100%; padding: 12px; background: #1e272e; color: #f1c40f;
-                      border: 2px solid #f1c40f; border-radius: 6px; font-size: 15px; font-weight: 900;
+                      width: 100%; padding: 12px; background: #18181B; color: #D4AF37;
+                      border: 1.5px solid #D4AF37; border-radius: 8px; font-size: 15px; font-weight: 800;
                       margin-bottom: 10px; cursor: pointer;
                   }
 
                   #settingsModal {
                       display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-                      background: rgba(0,0,0,0.9); z-index: 3500; overflow-y: auto; padding: 14px;
+                      background: rgba(24,24,27,0.9); z-index: 3500; overflow-y: auto; padding: 14px;
                       align-items: center; justify-content: center;
                   }
                   .settings-card {
-                      background: #ffffff; width: 100%; max-width: 440px; border-radius: 12px;
-                      padding: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); margin: auto;
+                      background: #FFFFFF; width: 100%; max-width: 440px; border-radius: 12px;
+                      padding: 18px; border: 1.5px solid #D4AF37; box-shadow: 0 12px 32px rgba(0,0,0,0.4); margin: auto;
                   }
-                  .settings-card h3 { margin: 0 0 12px 0; color: #2c3e50; font-size: 19px; }
-                  .settings-label { display: block; font-size: 13px; font-weight: bold; color: #34495e; margin: 10px 0 4px 0; }
+                  .settings-card h3 { margin: 0 0 12px 0; color: #18181B; font-size: 18px; }
+                  .settings-label { display: block; font-size: 13px; font-weight: 700; color: #3F3F46; margin: 10px 0 4px 0; }
                   .settings-input {
                       width: 100%; height: 46px; font-size: 16px; text-align: left;
-                      padding: 0 12px; border: 2px solid #bdc3c7; border-radius: 6px; font-weight: bold;
+                      padding: 0 12px; border: 1.5px solid #D4D4D8; border-radius: 6px; font-weight: 600; color: #18181B;
                   }
                   .settings-toggle-row {
-                      display: flex; align-items: center; gap: 10px; background: #ecf0f1;
+                      display: flex; align-items: center; gap: 10px; background: #FAF7F0; border: 1px solid #D4AF37;
                       padding: 10px 12px; border-radius: 8px; margin-top: 12px;
                   }
 
-                  .day-group { background: white; margin-bottom: 20px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border: 1px solid #ddd; }
-                  .day-header { background: #2c3e50; color: white; padding: 10px; font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
-                  .day-total-strip { background: #f1c40f; color: #d35400; padding: 8px; text-align: right; font-weight: 900; font-size: 18px; border-top: 1px solid #ddd; }
-                  .btn-print-report { background: #3498db; color: white; border: none; padding: 5px 10px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 12px; }
+                  .day-group { background: #FFFFFF; margin-bottom: 16px; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,0.06); border: 1px solid #E4E4E7; }
+                  .day-header { background: #18181B; color: #FAF7F0; padding: 10px 12px; font-size: 16px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+                  .day-total-strip { background: #FAF7F0; color: #B45309; padding: 8px 12px; text-align: right; font-weight: 800; font-size: 17px; border-top: 1px solid #D4AF37; }
+                  .btn-print-report { background: #B45309; color: #FFFFFF; border: none; padding: 6px 10px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 12px; }
 
                   .history-table { width: 100%; border-collapse: collapse; }
-                  .history-table td { border-bottom: 1px solid #eee; padding: 10px; text-align: left; font-size: 14px; }
-                  .rec-btn-group button { border: none; padding: 5px 8px; border-radius: 4px; margin-right: 3px; cursor: pointer; font-weight: bold; color:white; font-size:12px; }
-                  .btn-view { background: #3498db; } .btn-reprint { background: #e67e22; } .btn-del-rec { background: #c0392b; }
+                  .history-table th { background: #F4F4F5; color: #3F3F46; padding: 8px 10px; text-align: left; font-size: 13px; border-bottom: 1px solid #E4E4E7; }
+                  .history-table td { border-bottom: 1px solid #E4E4E7; padding: 10px; text-align: left; font-size: 14px; color: #18181B; }
+                  .rec-btn-group button { border: none; padding: 5px 8px; border-radius: 5px; margin-right: 3px; cursor: pointer; font-weight: 700; color: #FFFFFF; font-size: 12px; }
+                  .btn-view { background: #27272A; } .btn-reprint { background: #B45309; } .btn-del-rec { background: #991B1B; }
 
-                  #historyDetailView { display: none; background: #fff; padding: 15px; margin-bottom: 15px; border: 2px solid #27ae60; border-radius: 8px; position:sticky; top:0; z-index:2001; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+                  #historyDetailView { display: none; background: #FFFFFF; padding: 15px; margin-bottom: 15px; border: 2px solid #D4AF37; border-radius: 10px; position: sticky; top: 0; z-index: 2001; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
 
                   #previewModal {
                       display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-                      background: rgba(0,0,0,0.88); z-index: 3000; flex-direction: column;
+                      background: rgba(24,24,27,0.9); z-index: 3000; flex-direction: column;
                       align-items: center; justify-content: center; padding: 12px;
                   }
                   .preview-box {
-                      background: #f8f9fa; width: 100%; max-width: 420px; max-height: 94vh;
+                      background: #FFFFFF; width: 100%; max-width: 420px; max-height: 94vh;
                       border-radius: 12px; display: flex; flex-direction: column; overflow: hidden;
-                      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+                      box-shadow: 0 12px 32px rgba(0,0,0,0.5); border: 1px solid #D4AF37;
                   }
                   .preview-header {
-                      background: #2c3e50; color: white; padding: 12px 15px;
+                      background: #18181B; color: #FAF7F0; padding: 12px 15px;
                       display: flex; justify-content: space-between; align-items: center;
                   }
-                  .preview-header h3 { margin: 0; font-size: 18px; }
+                  .preview-header h3 { margin: 0; font-size: 17px; }
                   .width-sel {
-                      width: auto; height: 34px; font-size: 14px; padding: 0 8px;
-                      border: none; border-radius: 4px; background: #f1c40f; color: #000;
+                      width: auto; height: 34px; font-size: 13px; padding: 0 8px;
+                      border: 1px solid #D4AF37; border-radius: 6px; background: #FAF7F0; color: #18181B;
                   }
                   .preview-body {
-                      flex: 1; overflow-y: auto; padding: 15px; background: #dfe6e9;
+                      flex: 1; overflow-y: auto; padding: 15px; background: #E4E4E7;
                       display: flex; justify-content: center; align-items: flex-start;
                   }
                   #previewImg {
-                      max-width: 100%; background: white; border: 1px solid #999;
-                      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+                      max-width: 100%; background: #FFFFFF; border: 1px solid #D4D4D8;
+                      box-shadow: 0 4px 12px rgba(0,0,0,0.12);
                   }
                   #bridgeStatus {
-                      padding: 8px 12px; text-align: center; font-weight: bold;
+                      padding: 8px 12px; text-align: center; font-weight: 700;
                       font-size: 14px; display: none;
                   }
                   .preview-footer {
-                      padding: 12px; background: white; border-top: 1px solid #ddd;
+                      padding: 12px; background: #FFFFFF; border-top: 1px solid #E4E4E7;
                       display: flex; flex-direction: column; gap: 8px;
                   }
                   .btn-confirm-print {
-                      width: 100%; padding: 16px; background: #27ae60; color: white;
-                      border: none; border-radius: 8px; font-size: 20px; font-weight: 900; cursor: pointer;
+                      width: 100%; padding: 15px; background: #15803D; color: #FFFFFF;
+                      border: none; border-radius: 8px; font-size: 18px; font-weight: 800; cursor: pointer;
                   }
                   .preview-sub-btns { display: flex; gap: 8px; }
                   .btn-cancel-preview {
-                      flex: 1; padding: 12px; background: #c0392b; color: white;
-                      border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer;
+                      flex: 1; padding: 12px; background: #991B1B; color: #FFFFFF;
+                      border: none; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer;
                   }
                   .btn-sys-print {
-                      flex: 1; padding: 12px; background: #34495e; color: white;
-                      border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer;
+                      flex: 1; padding: 12px; background: #27272A; color: #FAF7F0;
+                      border: none; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer;
                   }
 
                   #printBillArea { display: none; }
                   @media print {
                       .input-panel, .numpad-panel, .footer-fixed, .screen-table, #screenTotalDiv, #historyModal, #savedOverlay, .udhar-strip, #previewModal, #settingsModal { display: none !important; }
                       body { background: white; margin: 0; padding: 0; font-family: monospace; }
-                      .bill-panel { width: 100%; padding: 0; margin: 0; box-shadow: none; }
+                      .bill-panel { width: 100%; padding: 0; margin: 0; box-shadow: none; border: none; }
                       #printBillArea { display: block !important; width: 100%; padding: 0 2px 22mm 2px; }
                       .print-header { text-align: center; border-bottom: 3px dashed #000; padding-bottom: 5px; margin-bottom: 10px; }
                       .print-header h1 { font-size: 32px; font-weight: 900; margin: 0; text-transform: uppercase; line-height: 1.1; }
@@ -1006,7 +1011,7 @@ jobs:
 
               <div class="udhar-strip">
                   <div class="udhar-top-row">
-                      <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:24px; height:24px; flex-shrink:0;">
+                      <input type="checkbox" id="chkUdhar" onchange="toggleUdhar()" style="width:22px; height:22px; flex-shrink:0; accent-color:#B45309;">
                       <label for="chkUdhar" style="white-space:nowrap;">UDHAR (Khata)</label>
                       <div id="udharSummaryPill">
                           <span id="udharSummaryText" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
@@ -1050,17 +1055,17 @@ jobs:
                       <button class="num-btn" onclick="typeNum('7')">7</button>
                       <button class="num-btn" onclick="typeNum('8')">8</button>
                       <button class="num-btn" onclick="typeNum('9')">9</button>
-                      <button class="num-btn" style="background:#c0392b; color:white;" onclick="backspace()">⌫</button>
+                      <button class="num-btn" style="background:#FAF7F0; color:#991B1B; border-color:#D4AF37;" onclick="backspace()">⌫</button>
 
                       <button class="num-btn" onclick="typeNum('4')">4</button>
                       <button class="num-btn" onclick="typeNum('5')">5</button>
                       <button class="num-btn" onclick="typeNum('6')">6</button>
-                      <button class="num-btn" style="background:#e74c3c; color:white;" onclick="clearInputs()">C</button>
+                      <button class="num-btn" style="background:#FAF7F0; color:#B45309; border-color:#D4AF37;" onclick="clearInputs()">C</button>
 
                       <button class="num-btn" onclick="typeNum('1')">1</button>
                       <button class="num-btn" onclick="typeNum('2')">2</button>
                       <button class="num-btn" onclick="typeNum('3')">3</button>
-                      <button class="num-btn" style="background:#27ae60; color:white; font-size:30px; grid-row:span 2;" onclick="checkAndProcess()">⏎</button>
+                      <button class="num-btn" style="background:#15803D; color:#FFFFFF; border-color:#166534; font-size:28px; grid-row:span 2;" onclick="checkAndProcess()">⏎</button>
 
                       <button class="num-btn" onclick="typeNum('.')">.</button>
                       <button class="num-btn" onclick="typeNum('0')">0</button>
@@ -1074,8 +1079,8 @@ jobs:
                       <thead><tr><th width="40%">Item</th><th width="15%">Qty</th><th width="20%">Rate</th><th width="25%">Total</th><th width="10%">X</th></tr></thead>
                       <tbody id="billBody"></tbody>
                   </table>
-                  <div id="screenTotalDiv" style="margin-top:10px; border-top:1px solid #ccc; padding-top:5px;">
-                      <div style="display:flex; justify-content:space-between; font-size:24px; font-weight:bold; color:black;"><span>NET:</span> <span id="scrNet">₹0</span></div>
+                  <div id="screenTotalDiv" style="margin-top:10px; border-top:1.5px solid #D4AF37; padding-top:8px;">
+                      <div style="display:flex; justify-content:space-between; font-size:24px; font-weight:900; color:#18181B;"><span>NET:</span> <span id="scrNet">₹0</span></div>
                   </div>
               </div>
 
@@ -1087,16 +1092,16 @@ jobs:
               <div id="historyModal">
                   <div class="modal-content">
                       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
-                          <h2 style="margin:0;">📊 Date-wise Records</h2>
-                          <button onclick="toggleHistory()" style="background:#c0392b; color:white; padding:8px 15px; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
+                          <h2 style="margin:0; color:#18181B;">📊 Date-wise Records</h2>
+                          <button onclick="toggleHistory()" style="background:#991B1B; color:white; padding:8px 15px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
                       </div>
                       <input type="text" inputmode="none" id="searchBill" class="search-box" placeholder="🔍 Search Bill No..." onkeyup="renderHistoryList()">
                       <button class="btn-admin-settings" onclick="openAdminSettings()">⚙️ Admin Settings (UPI QR / Security PIN)</button>
-                      <button onclick="clearAllHistory()" style="width:100%; padding:10px; background:#333; color:white; margin-bottom:10px;">Clear All History</button>
+                      <button onclick="clearAllHistory()" style="width:100%; padding:10px; background:#27272A; color:#FAFAFA; border:none; border-radius:6px; font-weight:600; margin-bottom:10px;">Clear All History</button>
 
                       <div id="historyDetailView">
                           <div id="detailContent"></div>
-                          <button onclick="document.getElementById('historyDetailView').style.display='none'" style="margin-top:10px; background:#c0392b; color:white; width:100%; padding:10px;">CLOSE DETAIL</button>
+                          <button onclick="document.getElementById('historyDetailView').style.display='none'" style="margin-top:10px; background:#991B1B; color:white; border:none; border-radius:6px; font-weight:bold; width:100%; padding:10px;">CLOSE DETAIL</button>
                       </div>
 
                       <div id="historyContent"></div>
@@ -1107,8 +1112,8 @@ jobs:
                   <div class="settings-card">
                       <h3>⚙️ Admin Payment & Security Settings</h3>
                       <div class="settings-toggle-row">
-                          <input type="checkbox" id="setQrEnabled" style="width:24px; height:24px; flex-shrink:0;">
-                          <label for="setQrEnabled" style="font-size:15px; font-weight:bold; color:#1e272e;">बिल के नीचे Dynamic UPI QR प्रिंट करें</label>
+                          <input type="checkbox" id="setQrEnabled" style="width:24px; height:24px; flex-shrink:0; accent-color:#15803D;">
+                          <label for="setQrEnabled" style="font-size:15px; font-weight:bold; color:#18181B;">बिल के नीचे Dynamic UPI QR प्रिंट करें</label>
                       </div>
 
                       <label class="settings-label">UPI ID (जैसे: shriram@ybl / Q257848235@ybl):</label>
@@ -1121,8 +1126,8 @@ jobs:
                       <input type="password" id="setNewPin" class="settings-input" maxlength="6" placeholder="खाली छोड़ें तो पुराना PIN रहेगा" inputmode="numeric">
 
                       <div style="display:flex; gap:8px; margin-top:16px;">
-                          <button onclick="saveAdminSettings()" style="flex:2; height:48px; background:#27ae60; color:white; border:none; border-radius:8px; font-size:16px; font-weight:900; cursor:pointer;">💾 SAVE SETTINGS</button>
-                          <button onclick="closeAdminSettings()" style="flex:1; height:48px; background:#c0392b; color:white; border:none; border-radius:8px; font-size:15px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
+                          <button onclick="saveAdminSettings()" style="flex:2; height:48px; background:#15803D; color:white; border:none; border-radius:8px; font-size:16px; font-weight:800; cursor:pointer;">💾 SAVE SETTINGS</button>
+                          <button onclick="closeAdminSettings()" style="flex:1; height:48px; background:#991B1B; color:white; border:none; border-radius:8px; font-size:15px; font-weight:700; cursor:pointer;">❌ CLOSE</button>
                       </div>
                   </div>
               </div>
@@ -1467,11 +1472,11 @@ jobs:
                       billData.forEach((item) => {
                           netTotal += item.total;
                           tbody.innerHTML += `<tr>
-                              <td>${item.name}<br><small>@${item.rate} - ${item.disc}</small></td>
+                              <td><b>${item.name}</b><br><small style="color:#71717A;">@${item.rate} - ${item.disc}</small></td>
                               <td>${item.qty}</td>
                               <td>${item.rate}</td>
-                              <td>${item.total}</td>
-                              <td onclick="deleteItem(${item.id})" style="color:red;font-weight:bold;cursor:pointer;">❌</td>
+                              <td><b>${item.total}</b></td>
+                              <td onclick="deleteItem(${item.id})" style="color:#991B1B;font-weight:bold;cursor:pointer;">❌</td>
                           </tr>`;
                       });
                       document.getElementById('scrNet').innerText = "₹" + netTotal;
@@ -1898,8 +1903,8 @@ jobs:
                       btn.disabled = true;
                       btn.innerText = '⏳ प्रिंट भेजा जा रहा है...';
                       st.style.display = 'block';
-                      st.style.background = '#fff3cd';
-                      st.style.color = '#856404';
+                      st.style.background = '#FEF3C7';
+                      st.style.color = '#92400E';
                       st.innerText = 'SRV Print Bridge से जुड़ रहा है...';
 
                       const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
@@ -1916,8 +1921,8 @@ jobs:
 
                       try {
                           const res = await sendJobHybrid(payload, st);
-                          st.style.background = '#d4edda';
-                          st.style.color = '#155724';
+                          st.style.background = '#DCFCE7';
+                          st.style.color = '#166534';
                           st.innerText = '✅ प्रिंट सफल (' + res.via + ')!';
                           setTimeout(() => {
                               const wasNew = pendingJob && pendingJob.mode === 'new';
@@ -1929,8 +1934,8 @@ jobs:
                               }
                           }, 600);
                       } catch (err) {
-                          st.style.background = '#f8d7da';
-                          st.style.color = '#721c24';
+                          st.style.background = '#FEE2E2';
+                          st.style.color = '#991B1B';
                           st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। इंटरनेट या Print Bridge जांचें।';
                           btn.disabled = false;
                           btn.innerText = '🔄 RETRY PRINT';
@@ -1961,7 +1966,7 @@ jobs:
                       const container = document.getElementById('historyContent');
                       const searchVal = document.getElementById('searchBill').value.trim();
 
-                      if (hist.length === 0) { container.innerHTML = '<div style="text-align:center; padding:20px;">No records found</div>'; return; }
+                      if (hist.length === 0) { container.innerHTML = '<div style="text-align:center; padding:20px; color:#71717A;">No records found</div>'; return; }
 
                       let filteredHist = hist;
                       if(searchVal !== "") { filteredHist = hist.filter(rec => rec.billNo && rec.billNo.toString().includes(searchVal)); }
@@ -1985,7 +1990,7 @@ jobs:
                           grouped[date].slice().reverse().forEach(h => {
                               let bNo = h.billNo ? h.billNo : '-';
                               html += `<tr>
-                                      <td><b>#${bNo}</b><br><small>${h.name}</small></td>
+                                      <td><b>#${bNo}</b><br><small style="color:#71717A;">${h.name}</small></td>
                                       <td>${h.time || ''}</td>
                                       <td style="font-weight:bold;">₹${h.amt}</td>
                                       <td class="rec-btn-group">
@@ -2015,7 +2020,7 @@ jobs:
                       r.items.forEach(i => {
                           html += `<tr><td>${i.name}</td><td>${i.qty} x ${i.rate}</td><td>${i.total}</td></tr>`;
                       });
-                      html += `</table><h3 style="text-align:right">Total: ₹${r.amt}</h3>`;
+                      html += `</table><h3 style="text-align:right; color:#18181B;">Total: ₹${r.amt}</h3>`;
                       document.getElementById('detailContent').innerHTML = html;
                       document.getElementById('historyDetailView').style.display='block';
                   }
@@ -2071,8 +2076,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease
 
-      - name: Upload SRV-POS v2.2 Signed APK
+      - name: Upload SRV-POS v2.3 Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v2.2-Signed-APK
+          name: SRV-POS-v2.3-Signed-APK
           path: app/build/outputs/apk/release/app-release.apk
