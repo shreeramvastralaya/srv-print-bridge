@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v2.1 Signed + UPI QR + PIN Settings Project
+      - name: Generate SRV POS v2.2 Signed + QR Fix Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 12
-                  versionName "2.1"
+                  versionCode 13
+                  versionName "2.2"
               }
               signingConfigs {
                   release {
@@ -790,7 +790,7 @@ jobs:
           <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-              <title>SRV POS v2.1 - Hybrid Cloud, Voice & Dynamic UPI QR</title>
+              <title>SRV POS v2.2 - Hybrid Cloud, Voice & Dynamic UPI QR</title>
               <style>
                   * { box-sizing: border-box; }
                   body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
@@ -1280,7 +1280,7 @@ jobs:
                       return 'NONE';
                   }
 
-                  function onVoiceCommand(cmd) {
+                  async function onVoiceCommand(cmd) {
                       if (cmd === 'OPEN_PREVIEW') {
                           if (billData.length === 0) {
                               speakHindi('बिल खाली है');
@@ -1328,7 +1328,7 @@ jobs:
                               isDuplicate: false,
                               alreadySaved: false
                           };
-                          currentPreviewUrl = renderJobToCanvas(pendingJob, widthPx);
+                          currentPreviewUrl = await renderJobToCanvas(pendingJob, widthPx);
                           speakHindi('बिल प्रिंट हो रहा है');
                           executeBridgePrint();
                       } else if (cmd === 'CANCEL_LAST') {
@@ -1574,6 +1574,15 @@ jobs:
                       return '';
                   }
 
+                  function loadImageAsync(src) {
+                      return new Promise((resolve) => {
+                          const img = new Image();
+                          img.onload = () => resolve(img);
+                          img.onerror = () => resolve(null);
+                          img.src = src;
+                      });
+                  }
+
                   function buildUpiUri(job) {
                       const s = getUpiSettings();
                       if (!s.enabled || !s.upiId || !job.net || job.net <= 0) return '';
@@ -1583,7 +1592,7 @@ jobs:
                       return `upi://pay?pa=${encodeURIComponent(s.upiId)}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
                   }
 
-                  function renderJobToCanvas(job, widthPx) {
+                  async function renderJobToCanvas(job, widthPx) {
                       const scale = widthPx / 384;
                       const pad = Math.round(10 * scale);
                       const maxW = widthPx - pad * 2;
@@ -1613,7 +1622,6 @@ jobs:
                           y += Math.round(10 * scale);
                       };
 
-                      let qrImgObj = null;
                       let qrDrawSize = Math.round(210 * scale);
                       let qrY = 0;
 
@@ -1663,13 +1671,14 @@ jobs:
                           if (upiUri) {
                               const qrUrl = generateUpiQrDataUrl(upiUri, qrDrawSize);
                               if (qrUrl) {
-                                  addText('Scan to Pay ₹' + Math.round(job.net), 22, true, 6);
-                                  qrY = y;
-                                  y += qrDrawSize + Math.round(10 * scale);
-                                  addLine(true, 2);
-                                  qrImgObj = new Image();
-                                  qrImgObj.src = qrUrl;
-                                  ops.push({ type: 'qr', img: qrImgObj, y: qrY, size: qrDrawSize });
+                                  const loadedQr = await loadImageAsync(qrUrl);
+                                  if (loadedQr) {
+                                      addText('Scan to Pay ₹' + Math.round(job.net), 22, true, 6);
+                                      qrY = y;
+                                      y += qrDrawSize + Math.round(10 * scale);
+                                      addLine(true, 2);
+                                      ops.push({ type: 'qr', img: loadedQr, y: qrY, size: qrDrawSize });
+                                  }
                               }
                           }
 
@@ -1699,7 +1708,7 @@ jobs:
                               ctx.lineTo(widthPx - pad, op.y);
                               ctx.stroke();
                               ctx.setLineDash([]);
-                          } else if (op.type === 'qr' && op.img && op.img.complete) {
+                          } else if (op.type === 'qr' && op.img) {
                               ctx.drawImage(op.img, (widthPx - op.size) / 2, op.y, op.size, op.size);
                           }
                       }
@@ -1746,10 +1755,10 @@ jobs:
                           <div class="footer-note">${job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***'}</div>`;
                   }
 
-                  function openPreviewModal(job) {
+                  async function openPreviewModal(job) {
                       pendingJob = job;
                       const widthPx = parseInt(document.getElementById('paperWidthSel').value) || 576;
-                      currentPreviewUrl = renderJobToCanvas(job, widthPx);
+                      currentPreviewUrl = await renderJobToCanvas(job, widthPx);
                       document.getElementById('previewImg').src = currentPreviewUrl;
                       document.getElementById('printBillArea').innerHTML = buildFallbackHtml(job);
 
@@ -1766,11 +1775,11 @@ jobs:
                       document.getElementById('previewModal').style.display = 'flex';
                   }
 
-                  function changePaperWidth() {
+                  async function changePaperWidth() {
                       const w = document.getElementById('paperWidthSel').value;
                       localStorage.setItem('srvPaperWidth', w);
                       if (pendingJob) {
-                          currentPreviewUrl = renderJobToCanvas(pendingJob, parseInt(w));
+                          currentPreviewUrl = await renderJobToCanvas(pendingJob, parseInt(w));
                           document.getElementById('previewImg').src = currentPreviewUrl;
                       }
                   }
@@ -2062,8 +2071,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease
 
-      - name: Upload SRV-POS v2.1 Signed APK
+      - name: Upload SRV-POS v2.2 Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v2.1-Signed-APK
+          name: SRV-POS-v2.2-Signed-APK
           path: app/build/outputs/apk/release/app-release.apk
