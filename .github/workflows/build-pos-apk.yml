@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v2.0 Hybrid Cloud + Voice Project
+      - name: Generate SRV POS v2.1 Signed + UPI QR + PIN Settings Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,12 +62,21 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 11
-                  versionName "2.0"
+                  versionCode 12
+                  versionName "2.1"
+              }
+              signingConfigs {
+                  release {
+                      storeFile file("${rootDir}/srv-release.jks")
+                      storePassword System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias "srvkey"
+                      keyPassword System.getenv("KEYSTORE_PASSWORD")
+                  }
               }
               buildTypes {
                   release {
                       minifyEnabled false
+                      signingConfig signingConfigs.release
                   }
               }
               compileOptions {
@@ -115,6 +124,7 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.graphics.Bitmap;
           import android.graphics.Color;
           import android.media.AudioManager;
           import android.media.ToneGenerator;
@@ -129,6 +139,7 @@ jobs:
           import android.speech.RecognizerIntent;
           import android.speech.SpeechRecognizer;
           import android.speech.tts.TextToSpeech;
+          import android.util.Base64;
           import android.view.Gravity;
           import android.view.View;
           import android.view.ViewGroup;
@@ -143,17 +154,23 @@ jobs:
           import android.widget.TextView;
           import android.widget.Toast;
           import com.google.zxing.BarcodeFormat;
+          import com.google.zxing.EncodeHintType;
+          import com.google.zxing.MultiFormatWriter;
           import com.google.zxing.ResultPoint;
+          import com.google.zxing.common.BitMatrix;
           import com.journeyapps.barcodescanner.BarcodeCallback;
           import com.journeyapps.barcodescanner.BarcodeResult;
           import com.journeyapps.barcodescanner.DecoratedBarcodeView;
           import com.journeyapps.barcodescanner.DefaultDecoderFactory;
           import com.journeyapps.barcodescanner.camera.CameraSettings;
           import org.json.JSONObject;
+          import java.io.ByteArrayOutputStream;
           import java.util.ArrayList;
           import java.util.Arrays;
+          import java.util.HashMap;
           import java.util.List;
           import java.util.Locale;
+          import java.util.Map;
 
           public class MainActivity extends Activity {
               private static final int CAMERA_PERM_REQ = 101;
@@ -317,6 +334,30 @@ jobs:
                       @JavascriptInterface
                       public void speak(String msg) {
                           runOnUiThread(() -> speakOut(msg));
+                      }
+
+                      @JavascriptInterface
+                      public String makeQrDataUrl(String text, int size) {
+                          try {
+                              if (text == null || text.trim().isEmpty()) return "";
+                              int s = Math.max(120, Math.min(size, 600));
+                              Map<EncodeHintType, Object> hints = new HashMap<>();
+                              hints.put(EncodeHintType.MARGIN, 1);
+                              BitMatrix matrix = new MultiFormatWriter().encode(
+                                      text, BarcodeFormat.QR_CODE, s, s, hints);
+                              Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.RGB_565);
+                              for (int x = 0; x < s; x++) {
+                                  for (int y = 0; y < s; y++) {
+                                      bmp.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
+                                  }
+                              }
+                              ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                              bmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
+                              String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                              return "data:image/png;base64," + b64;
+                          } catch (Exception e) {
+                              return "";
+                          }
                       }
                   }, "AndroidPrint");
 
@@ -749,7 +790,7 @@ jobs:
           <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-              <title>SRV POS v2.0 - Hybrid Cloud & Voice</title>
+              <title>SRV POS v2.1 - Hybrid Cloud, Voice & Dynamic UPI QR</title>
               <style>
                   * { box-sizing: border-box; }
                   body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #eee; margin: 0; padding: 0; padding-bottom: 80px; }
@@ -846,7 +887,33 @@ jobs:
 
                   #historyModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2000; overflow-y: auto; padding: 10px; }
                   .modal-content { background: #f4f4f4; padding: 15px; border-radius: 10px; min-height: 80vh; max-width: 600px; margin: 0 auto; box-shadow: 0 5px 20px rgba(0,0,0,0.3); }
-                  .search-box { width: 100%; padding: 12px; margin-bottom: 15px; border: 2px solid #3498db; border-radius: 5px; font-size: 18px; text-align: center; }
+                  .search-box { width: 100%; padding: 12px; margin-bottom: 10px; border: 2px solid #3498db; border-radius: 5px; font-size: 18px; text-align: center; }
+
+                  .btn-admin-settings {
+                      width: 100%; padding: 12px; background: #1e272e; color: #f1c40f;
+                      border: 2px solid #f1c40f; border-radius: 6px; font-size: 15px; font-weight: 900;
+                      margin-bottom: 10px; cursor: pointer;
+                  }
+
+                  #settingsModal {
+                      display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+                      background: rgba(0,0,0,0.9); z-index: 3500; overflow-y: auto; padding: 14px;
+                      align-items: center; justify-content: center;
+                  }
+                  .settings-card {
+                      background: #ffffff; width: 100%; max-width: 440px; border-radius: 12px;
+                      padding: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); margin: auto;
+                  }
+                  .settings-card h3 { margin: 0 0 12px 0; color: #2c3e50; font-size: 19px; }
+                  .settings-label { display: block; font-size: 13px; font-weight: bold; color: #34495e; margin: 10px 0 4px 0; }
+                  .settings-input {
+                      width: 100%; height: 46px; font-size: 16px; text-align: left;
+                      padding: 0 12px; border: 2px solid #bdc3c7; border-radius: 6px; font-weight: bold;
+                  }
+                  .settings-toggle-row {
+                      display: flex; align-items: center; gap: 10px; background: #ecf0f1;
+                      padding: 10px 12px; border-radius: 8px; margin-top: 12px;
+                  }
 
                   .day-group { background: white; margin-bottom: 20px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border: 1px solid #ddd; }
                   .day-header { background: #2c3e50; color: white; padding: 10px; font-size: 18px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
@@ -911,7 +978,7 @@ jobs:
 
                   #printBillArea { display: none; }
                   @media print {
-                      .input-panel, .numpad-panel, .footer-fixed, .screen-table, #screenTotalDiv, #historyModal, #savedOverlay, .udhar-strip, #previewModal { display: none !important; }
+                      .input-panel, .numpad-panel, .footer-fixed, .screen-table, #screenTotalDiv, #historyModal, #savedOverlay, .udhar-strip, #previewModal, #settingsModal { display: none !important; }
                       body { background: white; margin: 0; padding: 0; font-family: monospace; }
                       .bill-panel { width: 100%; padding: 0; margin: 0; box-shadow: none; }
                       #printBillArea { display: block !important; width: 100%; padding: 0 2px 22mm 2px; }
@@ -1023,7 +1090,8 @@ jobs:
                           <h2 style="margin:0;">📊 Date-wise Records</h2>
                           <button onclick="toggleHistory()" style="background:#c0392b; color:white; padding:8px 15px; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
                       </div>
-                      <input type="number" id="searchBill" class="search-box" placeholder="🔍 Search Bill No..." onkeyup="renderHistoryList()">
+                      <input type="text" inputmode="none" id="searchBill" class="search-box" placeholder="🔍 Search Bill No..." onkeyup="renderHistoryList()">
+                      <button class="btn-admin-settings" onclick="openAdminSettings()">⚙️ Admin Settings (UPI QR / Security PIN)</button>
                       <button onclick="clearAllHistory()" style="width:100%; padding:10px; background:#333; color:white; margin-bottom:10px;">Clear All History</button>
 
                       <div id="historyDetailView">
@@ -1032,6 +1100,30 @@ jobs:
                       </div>
 
                       <div id="historyContent"></div>
+                  </div>
+              </div>
+
+              <div id="settingsModal">
+                  <div class="settings-card">
+                      <h3>⚙️ Admin Payment & Security Settings</h3>
+                      <div class="settings-toggle-row">
+                          <input type="checkbox" id="setQrEnabled" style="width:24px; height:24px; flex-shrink:0;">
+                          <label for="setQrEnabled" style="font-size:15px; font-weight:bold; color:#1e272e;">बिल के नीचे Dynamic UPI QR प्रिंट करें</label>
+                      </div>
+
+                      <label class="settings-label">UPI ID (जैसे: shriram@ybl / Q257848235@ybl):</label>
+                      <input type="text" id="setUpiId" class="settings-input" placeholder="merchant@ybl" autocapitalize="none" autocorrect="off">
+
+                      <label class="settings-label">Merchant / Shop Name (UPI में दिखेगा):</label>
+                      <input type="text" id="setMerchantName" class="settings-input" placeholder="SHRI RAM VASTRALAYA">
+
+                      <label class="settings-label">नया 4-अंक Admin PIN (बदलना हो तो लिखें):</label>
+                      <input type="password" id="setNewPin" class="settings-input" maxlength="6" placeholder="खाली छोड़ें तो पुराना PIN रहेगा" inputmode="numeric">
+
+                      <div style="display:flex; gap:8px; margin-top:16px;">
+                          <button onclick="saveAdminSettings()" style="flex:2; height:48px; background:#27ae60; color:white; border:none; border-radius:8px; font-size:16px; font-weight:900; cursor:pointer;">💾 SAVE SETTINGS</button>
+                          <button onclick="closeAdminSettings()" style="flex:1; height:48px; background:#c0392b; color:white; border:none; border-radius:8px; font-size:15px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
+                      </div>
                   </div>
               </div>
 
@@ -1074,6 +1166,59 @@ jobs:
 
                   if(!localStorage.getItem('billCounter')) { localStorage.setItem('billCounter', '1000'); }
                   if(!localStorage.getItem('srvPaperWidth')) { localStorage.setItem('srvPaperWidth', '576'); }
+                  if(!localStorage.getItem('srvAdminPin')) { localStorage.setItem('srvAdminPin', '1234'); }
+
+                  function getUpiSettings() {
+                      return {
+                          enabled: localStorage.getItem('srvUpiQrEnabled') === '1',
+                          upiId: (localStorage.getItem('srvUpiId') || '').trim(),
+                          merchantName: (localStorage.getItem('srvMerchantName') || 'SHRI RAM VASTRALAYA').trim(),
+                          pin: localStorage.getItem('srvAdminPin') || '1234'
+                      };
+                  }
+
+                  function openAdminSettings() {
+                      const s = getUpiSettings();
+                      const entered = prompt('🔒 Admin Settings खोलने के लिए 4-अंक PIN डालें:\n(Default PIN: 1234)');
+                      if (entered === null) return;
+                      if (entered.trim() !== s.pin) {
+                          alert('❌ गलत PIN! Settings नहीं खोली जा सकती।');
+                          return;
+                      }
+                      document.getElementById('setQrEnabled').checked = s.enabled;
+                      document.getElementById('setUpiId').value = s.upiId;
+                      document.getElementById('setMerchantName').value = s.merchantName;
+                      document.getElementById('setNewPin').value = '';
+                      document.getElementById('settingsModal').style.display = 'flex';
+                  }
+
+                  function saveAdminSettings() {
+                      const enabled = document.getElementById('setQrEnabled').checked;
+                      const upiId = document.getElementById('setUpiId').value.trim();
+                      const merchantName = document.getElementById('setMerchantName').value.trim() || 'SHRI RAM VASTRALAYA';
+                      const newPin = document.getElementById('setNewPin').value.trim();
+
+                      if (enabled && (!upiId || !upiId.includes('@'))) {
+                          alert('कृपया सही UPI ID डालें (जिसमें @ हो, जैसे name@ybl)');
+                          return;
+                      }
+                      if (newPin && newPin.length < 4) {
+                          alert('नया PIN कम से कम 4 अंकों का होना चाहिए।');
+                          return;
+                      }
+
+                      localStorage.setItem('srvUpiQrEnabled', enabled ? '1' : '0');
+                      localStorage.setItem('srvUpiId', upiId);
+                      localStorage.setItem('srvMerchantName', merchantName);
+                      if (newPin) localStorage.setItem('srvAdminPin', newPin);
+
+                      document.getElementById('settingsModal').style.display = 'none';
+                      alert('✅ Settings सेव हो गईं! अब हर बिल पर नया UPI QR लागू होगा।');
+                  }
+
+                  function closeAdminSettings() {
+                      document.getElementById('settingsModal').style.display = 'none';
+                  }
 
                   window.onload = function() {
                       document.getElementById('paperWidthSel').value = localStorage.getItem('srvPaperWidth') || '576';
@@ -1108,6 +1253,10 @@ jobs:
                   }
 
                   function closeTopMostOverlay() {
+                      if (document.getElementById('settingsModal').style.display === 'flex') {
+                          closeAdminSettings();
+                          return 'SETTINGS';
+                      }
                       if (document.getElementById('previewModal').style.display === 'flex') {
                           closePreview();
                           speakHindi('प्रीव्यू बंद');
@@ -1217,6 +1366,9 @@ jobs:
                   }
 
                   function handleAndroidBack() {
+                      if (document.getElementById('settingsModal').style.display === 'flex') {
+                          closeAdminSettings(); return true;
+                      }
                       if (document.getElementById('previewModal').style.display === 'flex') {
                           closePreview(); return true;
                       }
@@ -1248,6 +1400,7 @@ jobs:
                   document.getElementById('rate').addEventListener('focus', () => activeField = 'rate');
                   document.getElementById('qty').addEventListener('focus', () => activeField = 'qty');
                   document.getElementById('customDisc').addEventListener('focus', () => activeField = 'customDisc');
+                  document.getElementById('searchBill').addEventListener('focus', () => activeField = 'searchBill');
 
                   document.getElementById('rate').addEventListener('input', function() {
                       clearTimeout(typingTimer);
@@ -1412,6 +1565,24 @@ jobs:
                       return lines.length ? lines : [''];
                   }
 
+                  function generateUpiQrDataUrl(upiUri, sizePx) {
+                      try {
+                          if (window.AndroidPrint && typeof window.AndroidPrint.makeQrDataUrl === 'function') {
+                              return window.AndroidPrint.makeQrDataUrl(upiUri, sizePx) || '';
+                          }
+                      } catch (e) {}
+                      return '';
+                  }
+
+                  function buildUpiUri(job) {
+                      const s = getUpiSettings();
+                      if (!s.enabled || !s.upiId || !job.net || job.net <= 0) return '';
+                      const amt = parseFloat(job.net).toFixed(2);
+                      const pn = encodeURIComponent(s.merchantName);
+                      const tn = encodeURIComponent('Bill #' + (job.billNo || ''));
+                      return `upi://pay?pa=${encodeURIComponent(s.upiId)}&pn=${pn}&am=${amt}&cu=INR&tn=${tn}`;
+                  }
+
                   function renderJobToCanvas(job, widthPx) {
                       const scale = widthPx / 384;
                       const pad = Math.round(10 * scale);
@@ -1441,6 +1612,10 @@ jobs:
                           ops.push({ type: 'line', y: y, dashed: dashed, thick: Math.round((thick || 2) * scale) });
                           y += Math.round(10 * scale);
                       };
+
+                      let qrImgObj = null;
+                      let qrDrawSize = Math.round(210 * scale);
+                      let qrY = 0;
 
                       addText('Shri Ram Vastralaya', 30, true, 2);
                       if (job.mode === 'report') {
@@ -1483,6 +1658,21 @@ jobs:
                           addText('PAYABLE', 28, true, 4);
                           addText('₹' + Math.round(job.net), 60, true, 6);
                           addLine(true, 4);
+
+                          const upiUri = buildUpiUri(job);
+                          if (upiUri) {
+                              const qrUrl = generateUpiQrDataUrl(upiUri, qrDrawSize);
+                              if (qrUrl) {
+                                  addText('Scan to Pay ₹' + Math.round(job.net), 22, true, 6);
+                                  qrY = y;
+                                  y += qrDrawSize + Math.round(10 * scale);
+                                  addLine(true, 2);
+                                  qrImgObj = new Image();
+                                  qrImgObj.src = qrUrl;
+                                  ops.push({ type: 'qr', img: qrImgObj, y: qrY, size: qrDrawSize });
+                              }
+                          }
+
                           addText(job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***', 18, true, 16);
                       }
 
@@ -1509,6 +1699,8 @@ jobs:
                               ctx.lineTo(widthPx - pad, op.y);
                               ctx.stroke();
                               ctx.setLineDash([]);
+                          } else if (op.type === 'qr' && op.img && op.img.complete) {
+                              ctx.drawImage(op.img, (widthPx - op.size) / 2, op.y, op.size, op.size);
                           }
                       }
                       return canvas.toDataURL('image/png');
@@ -1533,6 +1725,14 @@ jobs:
                           if (item.disc > 0) math += ` (Disc: ${item.disc})`;
                           itemsHtml += `<div class="item-block"><span class="p-name">${item.name}</span><span class="p-calc">${math}</span></div>`;
                       });
+                      let qrHtml = '';
+                      const upiUri = buildUpiUri(job);
+                      if (upiUri) {
+                          const qrUrl = generateUpiQrDataUrl(upiUri, 220);
+                          if (qrUrl) {
+                              qrHtml = `<div style="text-align:center; margin-top:10px;"><b>Scan to Pay ₹${Math.round(job.net)}</b><br><img src="${qrUrl}" style="width:180px;height:180px;margin-top:4px;"></div>`;
+                          }
+                      }
                       return `<div class="print-header"><h1>Shri Ram Vastralaya</h1><p>Bus Stand, Kurai (M.P.)</p></div>
                           <div class="bill-meta"><div>Bill No: ${job.billNo}</div><div>${job.dateTime}</div><div>Bill To: <b>${job.cName}</b></div>${job.cMob ? '<div>Mob: ' + job.cMob + '</div>' : ''}${job.cAddr ? '<div>Addr: ' + job.cAddr + '</div>' : ''}</div>
                           ${job.isDuplicate ? '<div style="text-align:center;font-weight:bold;">(DUPLICATE)</div>' : ''}
@@ -1542,6 +1742,7 @@ jobs:
                               <div class="row-calc">Discount: - ${Math.round(disc)}</div>
                               <div class="row-net"><span class="lbl-net">PAYABLE</span><span class="val-net">₹${Math.round(job.net)}</span></div>
                           </div>
+                          ${qrHtml}
                           <div class="footer-note">${job.isDuplicate ? '*** DUPLICATE BILL ***' : '*** THANK YOU ***'}</div>`;
                   }
 
@@ -1642,11 +1843,9 @@ jobs:
                       job.alreadySaved = true;
                   }
 
-                  // --- HYBRID PRINT: 1. LOCAL BRIDGE (127.0.0.1:8765) -> 2. CLOUDFLARE RELAY ---
                   async function sendJobHybrid(payloadObj, statusEl) {
                       const bodyStr = JSON.stringify(payloadObj);
 
-                      // Step 1: Try Local Bridge on same device (fast 2.5s timeout)
                       try {
                           const ctrl = new AbortController();
                           const tmr = setTimeout(() => ctrl.abort(), 2500);
@@ -1661,11 +1860,8 @@ jobs:
                           if (resp.ok && data.result === 'OK') {
                               return { ok: true, via: 'Local USB Bridge' };
                           }
-                      } catch (localErr) {
-                          // Local bridge not running on this phone; fall back to Cloudflare Relay
-                      }
+                      } catch (localErr) {}
 
-                      // Step 2: Send via Cloudflare Workers Relay to OTG Bridge phone
                       if (statusEl) {
                           statusEl.innerText = '☁️ Cloud Relay से दूसरे फ़ोन पर प्रिंट भेजा जा रहा है...';
                       }
@@ -1855,11 +2051,19 @@ jobs:
           </html>
           EOF
 
-      - name: Build SRV POS APK
-        run: gradle assembleDebug
+      - name: Decode Permanent Keystore
+        env:
+          KS_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KS_BASE64" | base64 -d > srv-release.jks
 
-      - name: Upload SRV-POS v2.0 APK
+      - name: Build Signed SRV POS APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease
+
+      - name: Upload SRV-POS v2.1 Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v2.0-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SRV-POS-v2.1-Signed-APK
+          path: app/build/outputs/apk/release/app-release.apk
