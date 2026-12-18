@@ -21,7 +21,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate SRV POS v2.3 Executive Charcoal & Gold Project
+      - name: Generate SRV POS v2.4 Multi-IP Auto-Failover Project
         run: |
           mkdir -p app/src/main/java/com/srv/pos
           mkdir -p app/src/main/assets
@@ -62,8 +62,8 @@ jobs:
                   applicationId "com.srv.pos"
                   minSdk 24
                   targetSdk 34
-                  versionCode 14
-                  versionName "2.3"
+                  versionCode 15
+                  versionName "2.4"
               }
               signingConfigs {
                   release {
@@ -790,7 +790,7 @@ jobs:
           <head>
               <meta charset="UTF-8">
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-              <title>SRV POS v2.3 - Executive Charcoal & Soft Gold</title>
+              <title>SRV POS v2.4 - Multi-IP Auto-Failover</title>
               <style>
                   * { box-sizing: border-box; }
                   body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #F4F4F5; margin: 0; padding: 0; padding-bottom: 80px; color: #18181B; }
@@ -911,9 +911,10 @@ jobs:
                   .settings-card h3 { margin: 0 0 12px 0; color: #18181B; font-size: 18px; }
                   .settings-label { display: block; font-size: 13px; font-weight: 700; color: #3F3F46; margin: 10px 0 4px 0; }
                   .settings-input {
-                      width: 100%; height: 46px; font-size: 16px; text-align: left;
+                      width: 100%; height: 46px; font-size: 15px; text-align: left;
                       padding: 0 12px; border: 1.5px solid #D4D4D8; border-radius: 6px; font-weight: 600; color: #18181B;
                   }
+                  .settings-hint { font-size: 11px; color: #71717A; margin-top: 3px; line-height: 1.35; }
                   .settings-toggle-row {
                       display: flex; align-items: center; gap: 10px; background: #FAF7F0; border: 1px solid #D4AF37;
                       padding: 10px 12px; border-radius: 8px; margin-top: 12px;
@@ -1096,7 +1097,7 @@ jobs:
                           <button onclick="toggleHistory()" style="background:#991B1B; color:white; padding:8px 15px; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">❌ CLOSE</button>
                       </div>
                       <input type="text" inputmode="none" id="searchBill" class="search-box" placeholder="🔍 Search Bill No..." onkeyup="renderHistoryList()">
-                      <button class="btn-admin-settings" onclick="openAdminSettings()">⚙️ Admin Settings (UPI QR / Security PIN)</button>
+                      <button class="btn-admin-settings" onclick="openAdminSettings()">⚙️ Admin Settings (UPI QR / Local IPs / PIN)</button>
                       <button onclick="clearAllHistory()" style="width:100%; padding:10px; background:#27272A; color:#FAFAFA; border:none; border-radius:6px; font-weight:600; margin-bottom:10px;">Clear All History</button>
 
                       <div id="historyDetailView">
@@ -1110,7 +1111,7 @@ jobs:
 
               <div id="settingsModal">
                   <div class="settings-card">
-                      <h3>⚙️ Admin Payment & Security Settings</h3>
+                      <h3>⚙️ Admin Payment, Network & Security</h3>
                       <div class="settings-toggle-row">
                           <input type="checkbox" id="setQrEnabled" style="width:24px; height:24px; flex-shrink:0; accent-color:#15803D;">
                           <label for="setQrEnabled" style="font-size:15px; font-weight:bold; color:#18181B;">बिल के नीचे Dynamic UPI QR प्रिंट करें</label>
@@ -1121,6 +1122,10 @@ jobs:
 
                       <label class="settings-label">Merchant / Shop Name (UPI में दिखेगा):</label>
                       <input type="text" id="setMerchantName" class="settings-input" placeholder="SHRI RAM VASTRALAYA">
+
+                      <label class="settings-label">Local Bridge IPs (एक से ज़्यादा कॉमा से अलग लिखें):</label>
+                      <input type="text" id="setLocalIps" class="settings-input" placeholder="192.168.31.216:8765, 10.107.113.89:8765" autocapitalize="none" autocorrect="off">
+                      <div class="settings-hint">हर IP पर ~0.35 सेकंड में ऑटो-चेक होगा। एक फ़ेल हो तो तुरंत अगले पर जाएगा, और सब फ़ेल हों तभी Cloud Relay पर।</div>
 
                       <label class="settings-label">नया 4-अंक Admin PIN (बदलना हो तो लिखें):</label>
                       <input type="password" id="setNewPin" class="settings-input" maxlength="6" placeholder="खाली छोड़ें तो पुराना PIN रहेगा" inputmode="numeric">
@@ -1158,7 +1163,8 @@ jobs:
               <div id="printBillArea"></div>
 
               <script>
-                  const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
+                  const DEFAULT_LOCAL_IPS = '192.168.31.216:8765, 10.107.113.89:8765, 127.0.0.1:8765';
+                  const LOCAL_TIMEOUT_MS = 350;
                   const CLOUD_BRIDGE_URL = 'https://srv-bridge.g-mittal44.workers.dev';
                   const BRIDGE_SECRET_KEY = 'SRV_KURAI_2026';
 
@@ -1172,14 +1178,30 @@ jobs:
                   if(!localStorage.getItem('billCounter')) { localStorage.setItem('billCounter', '1000'); }
                   if(!localStorage.getItem('srvPaperWidth')) { localStorage.setItem('srvPaperWidth', '576'); }
                   if(!localStorage.getItem('srvAdminPin')) { localStorage.setItem('srvAdminPin', '1234'); }
+                  if(!localStorage.getItem('srvLocalIps')) { localStorage.setItem('srvLocalIps', DEFAULT_LOCAL_IPS); }
 
                   function getUpiSettings() {
                       return {
                           enabled: localStorage.getItem('srvUpiQrEnabled') === '1',
                           upiId: (localStorage.getItem('srvUpiId') || '').trim(),
                           merchantName: (localStorage.getItem('srvMerchantName') || 'SHRI RAM VASTRALAYA').trim(),
+                          localIps: (localStorage.getItem('srvLocalIps') || DEFAULT_LOCAL_IPS).trim(),
                           pin: localStorage.getItem('srvAdminPin') || '1234'
                       };
+                  }
+
+                  function normalizeLocalBridgeUrl(raw) {
+                      let s = (raw || '').trim();
+                      if (!s) return '';
+                      s = s.replace(/\/+$/, '');
+                      if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+                      if (!/:\d+$/.test(s)) s = s + ':8765';
+                      return s;
+                  }
+
+                  function getLocalIpList() {
+                      const raw = getUpiSettings().localIps || DEFAULT_LOCAL_IPS;
+                      return raw.split(/[\n,;]+/).map(normalizeLocalBridgeUrl).filter(Boolean);
                   }
 
                   function openAdminSettings() {
@@ -1193,6 +1215,7 @@ jobs:
                       document.getElementById('setQrEnabled').checked = s.enabled;
                       document.getElementById('setUpiId').value = s.upiId;
                       document.getElementById('setMerchantName').value = s.merchantName;
+                      document.getElementById('setLocalIps').value = s.localIps;
                       document.getElementById('setNewPin').value = '';
                       document.getElementById('settingsModal').style.display = 'flex';
                   }
@@ -1201,6 +1224,7 @@ jobs:
                       const enabled = document.getElementById('setQrEnabled').checked;
                       const upiId = document.getElementById('setUpiId').value.trim();
                       const merchantName = document.getElementById('setMerchantName').value.trim() || 'SHRI RAM VASTRALAYA';
+                      const localIps = document.getElementById('setLocalIps').value.trim() || DEFAULT_LOCAL_IPS;
                       const newPin = document.getElementById('setNewPin').value.trim();
 
                       if (enabled && (!upiId || !upiId.includes('@'))) {
@@ -1215,10 +1239,11 @@ jobs:
                       localStorage.setItem('srvUpiQrEnabled', enabled ? '1' : '0');
                       localStorage.setItem('srvUpiId', upiId);
                       localStorage.setItem('srvMerchantName', merchantName);
+                      localStorage.setItem('srvLocalIps', localIps);
                       if (newPin) localStorage.setItem('srvAdminPin', newPin);
 
                       document.getElementById('settingsModal').style.display = 'none';
-                      alert('✅ Settings सेव हो गईं! अब हर बिल पर नया UPI QR लागू होगा।');
+                      alert('✅ Settings सेव हो गईं! UPI QR और Local Bridge IPs अपडेट हो गए।');
                   }
 
                   function closeAdminSettings() {
@@ -1859,22 +1884,32 @@ jobs:
 
                   async function sendJobHybrid(payloadObj, statusEl) {
                       const bodyStr = JSON.stringify(payloadObj);
+                      const localUrls = getLocalIpList();
 
-                      try {
-                          const ctrl = new AbortController();
-                          const tmr = setTimeout(() => ctrl.abort(), 2500);
-                          const resp = await fetch(LOCAL_BRIDGE_URL + '/print/receipt', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: bodyStr,
-                              signal: ctrl.signal
-                          });
-                          clearTimeout(tmr);
-                          const data = await resp.json();
-                          if (resp.ok && data.result === 'OK') {
-                              return { ok: true, via: 'Local USB Bridge' };
+                      for (let i = 0; i < localUrls.length; i++) {
+                          const baseUrl = localUrls[i];
+                          const shortHost = baseUrl.replace(/^https?:\/\//i, '');
+                          if (statusEl) {
+                              statusEl.innerText = '⚡ Local IP चेक हो रहा है: ' + shortHost + ' ...';
                           }
-                      } catch (localErr) {}
+                          try {
+                              const ctrl = new AbortController();
+                              const tmr = setTimeout(() => ctrl.abort(), LOCAL_TIMEOUT_MS);
+                              const resp = await fetch(baseUrl + '/print/receipt', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: bodyStr,
+                                  signal: ctrl.signal
+                              });
+                              clearTimeout(tmr);
+                              const data = await resp.json();
+                              if (resp.ok && data.result === 'OK') {
+                                  return { ok: true, via: 'Local ' + shortHost };
+                              }
+                          } catch (localErr) {
+                              // तेज़ी से अगले Local IP पर जाएं
+                          }
+                      }
 
                       if (statusEl) {
                           statusEl.innerText = '☁️ Cloud Relay से दूसरे फ़ोन पर प्रिंट भेजा जा रहा है...';
@@ -1936,7 +1971,7 @@ jobs:
                       } catch (err) {
                           st.style.background = '#FEE2E2';
                           st.style.color = '#991B1B';
-                          st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। इंटरनेट या Print Bridge जांचें।';
+                          st.innerText = '❌ प्रिंट नहीं हुआ (' + err.message + ')। Local IP या इंटरनेट जांचें।';
                           btn.disabled = false;
                           btn.innerText = '🔄 RETRY PRINT';
                       }
@@ -2076,8 +2111,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease
 
-      - name: Upload SRV-POS v2.3 Signed APK
+      - name: Upload SRV-POS v2.4 Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: SRV-POS-v2.3-Signed-APK
+          name: SRV-POS-v2.4-Signed-APK
           path: app/build/outputs/apk/release/app-release.apk
